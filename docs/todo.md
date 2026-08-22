@@ -204,7 +204,7 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 
 - Prefix toolchain vars ARCH_CC etc (engine.mk TODO); there is no CXX or AR
 - arch/x86/rules.mk cc-option probe runs before LK_CC is set, x86-32 loses -fno-stack-protector
-- gcc LTO ($(error) today); arm-m LTO broken
+- gcc LTO ($(error) today)
 - riscv: no -mgeneral-regs-only equivalent; arm32 relies on the default soft abi
 - .cpp -> .cc? (94 .cpp files, .cc rules already exist)
 - clang CI never sets WERROR
@@ -243,6 +243,7 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 
 ## Recently landed
 
+- ~~clang LTO on cortex-m; PendSV assert that only fires on real hardware; UP arm64 spin_trylock~~
 - ~~tcp server fixes: checked resets, repeated SYNs, SYN in TIME_WAIT [#580], accept queue, window probes, keepalives answered; run-tcp-stress.py with the host's TCP as the client; e1000 ring and virtio-net checksum fixes it turned up~~
 - ~~Fail the link when the image outgrows its ROM: `ROMSIZE` check in `arch/arm/system-twosegment.ld` and `arch/riscv/linker-twosegment.ld`~~
 - ~~rand() replaced: xoshiro128++ seeded from a ChaCha20 generator (arc4random, getentropy), entropy from RDSEED/RDRAND, FEAT_RNG, Zkr, device tree, virtio-rng; C++ `<random>` subset, rust lk::rand (docs/random.md)~~
