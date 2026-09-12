@@ -20,6 +20,9 @@ function HELP {
     echo
     echo "-A <cmd line>     : append command line (may be used multiple times)"
     echo "-d <disk image>   : add a virtio block device (may be used multiple times)"
+    echo "-D <sd image>     : add a PCI SDHCI controller with an SD card (may be used multiple times)"
+    echo "-E <emmc image>   : add a PCI SDHCI controller with an eMMC (may be used multiple times)"
+    echo "                    SDHCI_PROPS in the environment adds sdhci-pci properties"
     echo "-n                : add a virtio network device (user mode networking)"
     echo "-N <network driver> : specify network driver (requires -n or -t, e.g., virtio-net-device, virtio-net-pci)"
     echo "-t                : add a virtio tap network device (requires tap interface setup)"
@@ -34,6 +37,8 @@ function HELP {
 DO_NET=0
 DO_NET_TAP=0
 DISK_IMAGES=()
+SD_IMAGES=()
+EMMC_IMAGES=()
 CMDLINE=""
 DO_64BIT=0
 DO_EMBEDDED=0
@@ -52,7 +57,7 @@ NETDEV=""
 DO_NETDEV_OVERRIDE=0
 CPU_FEATURES=""
 
-while getopts A:cCd:F:ghm:MntN:eu6p:s:SX FLAG; do
+while getopts A:cCd:D:E:F:ghm:MntN:eu6p:s:SX FLAG; do
     case $FLAG in
         A) CMDLINE+="${CMDLINE:+ }$(quote_cmdline_arg "$OPTARG")";;
         c) DO_CMPCTMALLOC=1;;
@@ -61,6 +66,8 @@ while getopts A:cCd:F:ghm:MntN:eu6p:s:SX FLAG; do
         d)
             DISK_IMAGES+=("$OPTARG")
             ;;
+        D) SD_IMAGES+=("$OPTARG");;
+        E) EMMC_IMAGES+=("$OPTARG");;
         g) DO_DISPLAY=1;;
         M) DO_MINIHEAP=1;;
         n) DO_NET=1;;
@@ -203,6 +210,25 @@ for img in "${DISK_IMAGES[@]}"; do
     ARGS+=("-drive" "if=none,file=${img},id=disk${DISK_COUNT},format=raw")
     ARGS+=("-device" "${VIRTIO_BLOCK_DEVICE},drive=disk${DISK_COUNT}")
     ((DISK_COUNT++))
+done
+
+# each SD or eMMC image gets its own sdhci-pci controller on the virt machine's PCIe bus
+if (( ${#SD_IMAGES[@]} + ${#EMMC_IMAGES[@]} && (! DO_SUPERVISOR || DO_EMBEDDED || DO_UNLEASHED) )); then
+    echo "Error: -D and -E (sdhci-pci) need the virt machine in supervisor mode (-S)"
+    exit 1
+fi
+SDHCI_COUNT=0
+for img in "${SD_IMAGES[@]}"; do
+    ARGS+=("-device" "sdhci-pci,id=sdhci${SDHCI_COUNT}${SDHCI_PROPS:+,$SDHCI_PROPS}")
+    ARGS+=("-drive" "if=none,file=${img},id=sd${SDHCI_COUNT},format=raw")
+    ARGS+=("-device" "sd-card,drive=sd${SDHCI_COUNT},bus=pcie.0/sdhci${SDHCI_COUNT}/sd-bus")
+    ((SDHCI_COUNT++))
+done
+for img in "${EMMC_IMAGES[@]}"; do
+    ARGS+=("-device" "sdhci-pci,id=sdhci${SDHCI_COUNT}${SDHCI_PROPS:+,$SDHCI_PROPS}")
+    ARGS+=("-drive" "if=none,file=${img},id=sd${SDHCI_COUNT},format=raw")
+    ARGS+=("-device" "emmc,drive=sd${SDHCI_COUNT},bus=pcie.0/sdhci${SDHCI_COUNT}/sd-bus,boot-partition-size=1048576")
+    ((SDHCI_COUNT++))
 done
 if (( DO_NET )); then
     ARGS+=("-netdev" "user,id=vmnic,hostname=qemu")

@@ -17,6 +17,10 @@ function HELP {
     echo
     echo "-A <cmd line>       : append command line (may be used multiple times)"
     echo "-d <disk image>     : add a disk: AHCI on q35, ISA IDE with -l (may be used multiple times)"
+    echo "-D <sd image>       : add an SDHCI controller with an SD card (may be used multiple times)"
+    echo "-E <emmc image>     : add an SDHCI controller with an eMMC (may be used multiple times)"
+    echo "                      SDHCI_PROPS in the environment adds sdhci-pci properties, e.g."
+    echo "                      SDHCI_PROPS=sd-spec-version=3,uhs=1 or capareg=0x157834b4"
     echo "-y <floppy image>   : attach a floppy image as drive A (legacy -l machine only)"
     echo "-g                  : with graphics (VGA display, keyboard, mouse)"
     echo "-n                  : enable user mode networking (default driver: e1000e)"
@@ -37,6 +41,8 @@ DO_GRAPHICS=0
 DO_KVM=0
 DISK_IMAGES=()
 FLOPPY_IMAGE=""
+SD_IMAGES=()
+EMMC_IMAGES=()
 CMDLINE=""
 DO_NET=0
 DO_NET_TAP=0
@@ -53,7 +59,7 @@ DO_UEFI=0
 MACHINE_OVERRIDE=""
 CPU_FEATURES=""
 
-while getopts A:6d:gF:f:klm:M:nN:s:tuhVXy: FLAG; do
+while getopts A:6d:D:E:gF:f:klm:M:nN:s:tuhVXy: FLAG; do
     case $FLAG in
         A) CMDLINE+="${CMDLINE:+ }$(quote_cmdline_arg "$OPTARG")";;
         6) DO_64BIT=1;;
@@ -61,6 +67,8 @@ while getopts A:6d:gF:f:klm:M:nN:s:tuhVXy: FLAG; do
         d)
             DISK_IMAGES+=("$OPTARG")
             ;;
+        D) SD_IMAGES+=("$OPTARG");;
+        E) EMMC_IMAGES+=("$OPTARG");;
         g) DO_GRAPHICS=1;;
         F) CPU_FEATURES+=",$OPTARG";;
         f) DO_V9P=1; DO_V9P_DIR=$OPTARG;;
@@ -241,6 +249,31 @@ if [[ -n "$FLOPPY_IMAGE" ]]; then
     fi
     ARGS+=("-drive" "if=floppy,index=0,format=raw,file=${FLOPPY_IMAGE}")
 fi
+
+# each SD or eMMC image gets its own sdhci-pci controller; the card is attached by bus
+# path since every controller names its bus "sd-bus"
+if (( DO_LEGACY && ${#SD_IMAGES[@]} + ${#EMMC_IMAGES[@]} )); then
+    echo "Error: -D and -E (sdhci-pci) need a machine with PCI, not -l"
+    exit 1
+fi
+if [[ "$MACHINE" == "pc" ]]; then
+    PCI_ROOT_BUS="pci.0"
+else
+    PCI_ROOT_BUS="pcie.0"
+fi
+SDHCI_COUNT=0
+for img in "${SD_IMAGES[@]}"; do
+    ARGS+=("-device" "sdhci-pci,id=sdhci${SDHCI_COUNT}${SDHCI_PROPS:+,$SDHCI_PROPS}")
+    ARGS+=("-drive" "if=none,file=${img},id=sd${SDHCI_COUNT},format=raw")
+    ARGS+=("-device" "sd-card,drive=sd${SDHCI_COUNT},bus=$PCI_ROOT_BUS/sdhci${SDHCI_COUNT}/sd-bus")
+    ((SDHCI_COUNT++))
+done
+for img in "${EMMC_IMAGES[@]}"; do
+    ARGS+=("-device" "sdhci-pci,id=sdhci${SDHCI_COUNT}${SDHCI_PROPS:+,$SDHCI_PROPS}")
+    ARGS+=("-drive" "if=none,file=${img},id=sd${SDHCI_COUNT},format=raw")
+    ARGS+=("-device" "emmc,drive=sd${SDHCI_COUNT},bus=$PCI_ROOT_BUS/sdhci${SDHCI_COUNT}/sd-bus,boot-partition-size=1048576")
+    ((SDHCI_COUNT++))
+done
 
 if (( DO_NET || DO_NET_TAP )); then
     if (( ! DO_LEGACY )); then

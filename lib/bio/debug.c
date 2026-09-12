@@ -33,6 +33,7 @@
 #if LK_DEBUGLEVEL > 0
 static int cmd_bio(int argc, const console_cmd_args *argv);
 static int bio_test_device(bdev_t *device);
+static int bio_rwtest(bdev_t *dev, off_t offset, size_t len);
 
 STATIC_COMMAND_START
 STATIC_COMMAND("bio", "block io debug commands", &cmd_bio)
@@ -61,6 +62,7 @@ usage:
 #if WITH_LIB_CKSUM
         printf("%s crc32 <device> <offset> <len> [repeat]\n", argv[0].str);
 #endif
+        printf("%s rwtest <device> <offset> <len>\n", argv[0].str);
         return -1;
     }
 
@@ -270,6 +272,21 @@ usage:
 
         rc = partition_dump(argv[2].str, offset);
 #endif
+    } else if (!strcmp(argv[1].str, "rwtest")) {
+        if (argc < 5) {
+            goto notenoughargs;
+        }
+
+        bdev_t *dev = bio_open(argv[2].str);
+        if (!dev) {
+            printf("error opening block device\n");
+            return -1;
+        }
+
+        rc = bio_rwtest(dev, argv[3].ull, argv[4].u);
+        printf("rwtest returns %d\n", rc);
+
+        bio_close(dev);
 #if WITH_LIB_CKSUM
     } else if (!strcmp(argv[1].str, "crc32")) {
         if (argc < 5) {
@@ -564,6 +581,77 @@ finish:
     free(test_buffer);
     free(reference_buffer);
     return retcode;
+}
+
+// Exercise writes on a range that holds data worth keeping: save it, write a pattern,
+// read it back, restore the original and verify the restore. One block at a time so
+// the range can be anywhere on the device, at the cost of a few blocks of heap.
+static int bio_rwtest(bdev_t *dev, off_t offset, size_t len) {
+    const size_t bs = dev->block_size;
+    if (offset % bs || len % bs || len == 0) {
+        printf("offset and length must be multiples of the block size %zu\n", bs);
+        return ERR_INVALID_ARGS;
+    }
+
+    uint8_t *saved = malloc(bs);
+    uint8_t *pattern = malloc(bs);
+    uint8_t *readback = malloc(bs);
+    if (!saved || !pattern || !readback) {
+        free(saved);
+        free(pattern);
+        free(readback);
+        return ERR_NO_MEMORY;
+    }
+
+    int rc = 0;
+    size_t verified = 0;
+    lk_time_t t = current_time();
+    for (off_t pos = offset; pos < offset + (off_t)len; pos += bs) {
+        ssize_t err = bio_read(dev, saved, pos, bs);
+        if (err != (ssize_t)bs) {
+            printf("read of original at %lld failed (%d)\n", pos, (int)err);
+            rc = err < 0 ? (int)err : ERR_IO;
+            break;
+        }
+        for (size_t i = 0; i < bs; i++) {
+            pattern[i] = (uint8_t)(pos >> 9) ^ (uint8_t)i ^ 0x5a;
+        }
+        err = bio_write(dev, pattern, pos, bs);
+        if (err != (ssize_t)bs) {
+            printf("write of pattern at %lld failed (%d)\n", pos, (int)err);
+            rc = err < 0 ? (int)err : ERR_IO;
+            // the original is still in hand, try to put it back
+            bio_write(dev, saved, pos, bs);
+            break;
+        }
+        err = bio_read(dev, readback, pos, bs);
+        const bool matched = err == (ssize_t)bs && memcmp(pattern, readback, bs) == 0;
+        err = bio_write(dev, saved, pos, bs);
+        if (err != (ssize_t)bs) {
+            printf("restore at %lld failed (%d), original data lost\n", pos, (int)err);
+            rc = err < 0 ? (int)err : ERR_IO;
+            break;
+        }
+        if (!matched) {
+            printf("pattern readback at %lld did not match\n", pos);
+            rc = ERR_IO;
+            break;
+        }
+        err = bio_read(dev, readback, pos, bs);
+        if (err != (ssize_t)bs || memcmp(saved, readback, bs) != 0) {
+            printf("restored data at %lld does not match the original\n", pos);
+            rc = ERR_IO;
+            break;
+        }
+        verified += bs;
+    }
+    t = current_time() - t;
+    printf("rwtest: %zu of %zu bytes verified in %u ms\n", verified, len, (uint)t);
+
+    free(saved);
+    free(pattern);
+    free(readback);
+    return rc;
 }
 
 static int bio_test_device(bdev_t *device) {
