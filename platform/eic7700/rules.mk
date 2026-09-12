@@ -24,6 +24,7 @@ MODULE_DEPS += dev/interrupt/riscv_plic
 MODULE_DEPS += dev/uart/dwc8250
 MODULE_DEPS += dev/sdmmc/sdhci
 
+MODULE_SRCS += $(LOCAL_DIR)/cache.c
 MODULE_SRCS += $(LOCAL_DIR)/mmc.c
 MODULE_SRCS += $(LOCAL_DIR)/platform.c
 MODULE_SRCS += $(LOCAL_DIR)/uart.c
@@ -41,7 +42,8 @@ GLOBAL_DEFINES += ARCH_RISCV_MTIME_RATE=1000000
 # we can revert to a poll based uart spin routine
 GLOBAL_DEFINES += PLATFORM_SUPPORTS_PANIC_SHELL=1
 
-# coherent L3, no cache maintenance needed
-GLOBAL_DEFINES += RISCV_NO_CACHE_OPS=1
+# DMA masters are not coherent with the cpu caches; cache.c flushes through the L3
+# cache controller, the only mechanism the core offers (no Zicbom, no Svpbmt)
+GLOBAL_DEFINES += RISCV_PLATFORM_CACHE_OPS=1
 
 include make/module.mk

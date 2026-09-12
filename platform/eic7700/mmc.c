@@ -183,9 +183,10 @@ static const struct sdhci_config emmc_config = {
     .irq = IRQ_MSHC0,
     .name = "mmc0",
     .flags = SDHCI_FLAG_EMMC | SDHCI_FLAG_FIXED_1V8 | SDHCI_FLAG_DWC_MSHC | SDHCI_FLAG_NO_1V8 |
-             EIC7700_MSHC_EXTRA_FLAGS,
+             SDHCI_FLAG_NONCOHERENT_DMA | EIC7700_MSHC_EXTRA_FLAGS,
     .quirks = SDHCI_QUIRK_CAP_CLOCK_BASE_BROKEN | SDHCI_QUIRK_BROKEN_TIMEOUT_VAL,
     .max_clock_hz = 200000000,
+    .dma_align = CCACHE_LINE_SIZE,
     .ops = &mshc_ops,
     .cookie = &mshc_emmc,
 };
@@ -194,9 +195,11 @@ static const struct sdhci_config sd_config = {
     .regs = MSHC_BASE_VIRT(1),
     .irq = IRQ_MSHC1,
     .name = "sd0",
-    .flags = SDHCI_FLAG_SD_ONLY | SDHCI_FLAG_DWC_MSHC | SDHCI_FLAG_NO_1V8 | EIC7700_MSHC_EXTRA_FLAGS,
+    .flags = SDHCI_FLAG_SD_ONLY | SDHCI_FLAG_DWC_MSHC | SDHCI_FLAG_NO_1V8 |
+             SDHCI_FLAG_NONCOHERENT_DMA | EIC7700_MSHC_EXTRA_FLAGS,
     .quirks = SDHCI_QUIRK_CAP_CLOCK_BASE_BROKEN | SDHCI_QUIRK_BROKEN_TIMEOUT_VAL,
     .max_clock_hz = 208000000,
+    .dma_align = CCACHE_LINE_SIZE,
     .ops = &mshc_ops,
     .cookie = &mshc_sd,
 };

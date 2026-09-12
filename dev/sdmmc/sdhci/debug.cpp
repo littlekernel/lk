@@ -18,6 +18,7 @@ int cmd_sdhci(int argc, const console_cmd_args *argv) {
     if (argc < 3) {
         printf("usage:\n");
         printf("%s dump <host>\n", argv[0].str);
+        printf("%s dma <host> on|off\n", argv[0].str);
         return -1;
     }
     sdhci_host *h = sdhci_host_by_name(argv[2].str);
@@ -27,6 +28,9 @@ int cmd_sdhci(int argc, const console_cmd_args *argv) {
     }
     if (!strcmp(argv[1].str, "dump")) {
         h->dump_regs();
+    } else if (!strcmp(argv[1].str, "dma") && argc >= 4) {
+        h->set_dma_enabled(!strcmp(argv[3].str, "on"));
+        printf("dma %s\n", h->dma_enabled() ? "on" : "off");
     } else {
         printf("unknown subcommand\n");
         return -1;

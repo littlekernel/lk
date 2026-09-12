@@ -57,6 +57,8 @@ struct sdhci_host final : public sdmmc::host, public lk::list_hook<> {
     sdmmc_bus_width bus_width() const { return ios_.width; }
     uint32_t vendor_area() const { return vendor_area1_; }
     void dump_regs();
+    void set_dma_enabled(bool on) { dma_enabled_ = on; }
+    bool dma_enabled() const { return dma_enabled_ && dma_mode_ != dma_mode::none; }
 
   private:
     enum class dma_mode : uint8_t { none, adma2_32, adma2_64_v3, adma2_64_v4 };
@@ -73,7 +75,7 @@ struct sdhci_host final : public sdmmc::host, public lk::list_hook<> {
     void set_bus_width(sdmmc_bus_width w);
     void set_uhs_mode(sdmmc_timing t);
     status_t setup_dma();
-    status_t prepare_dma(const sdmmc::transfer &d);
+    status_t prepare_dma(void *buf, size_t len, bool write);
     status_t wait_inhibit(bool data);
     status_t wait_irq(uint32_t mask, lk_time_t timeout, uint32_t *status);
     status_t pio_transfer(sdmmc::transfer &d, lk_time_t timeout);
@@ -94,6 +96,8 @@ struct sdhci_host final : public sdmmc::host, public lk::list_hook<> {
     uint32_t max_block_size_ = 512;
     uint32_t vendor_area1_ = 0;
     bool v4_mode_ = false;
+    uint32_t dma_align_ = 4;
+    bool noncoherent_ = false;
 
     dma_mode dma_mode_ = dma_mode::none;
     size_t desc_size_ = 0;
@@ -101,6 +105,9 @@ struct sdhci_host final : public sdmmc::host, public lk::list_hook<> {
     uint8_t *desc_table_ = nullptr;
     paddr_t desc_table_pa_ = 0;
     vm_pa_run *runs_ = nullptr;
+    uint8_t *bounce_ = nullptr;      // aligned copy of a buffer the engine cannot take directly
+    size_t bounce_size_ = 0;
+    bool dma_enabled_ = true;
 
     sdmmc::ios ios_{};
     bool ios_applied_ = false;

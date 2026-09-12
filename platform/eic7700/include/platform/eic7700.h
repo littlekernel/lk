@@ -36,6 +36,12 @@
 #define L3_CACHE_BASE       0x02010000 // SiFive L3 cache controller
 #define L3_CACHE_BASE_VIRT  (PERIPHERAL_BASE_VIRT + L3_CACHE_BASE)
 #define CLINT_BASE_VIRT     (PERIPHERAL_BASE_VIRT + CLINT_BASE)
+// SiFive style L3 cache controller: flushing a line by physical address is how memory
+// is made visible to DMA masters, which do not snoop the cpu caches
+#define CCACHE_BASE         0x02010000
+#define CCACHE_BASE_VIRT    (PERIPHERAL_BASE_VIRT + CCACHE_BASE)
+#define CCACHE_FLUSH64      0x200   // write a physical address: write back + invalidate its line
+#define CCACHE_LINE_SIZE    64
 #define PLIC_BASE           0x0c000000
 #define PLIC_BASE_VIRT      (PERIPHERAL_BASE_VIRT + PLIC_BASE)
 // DesignWare 16550, 4 byte register stride, 200MHz reference clock

@@ -53,6 +53,9 @@ struct sdhci_host;
 #define SDHCI_FLAG_POLL       (1u << 8)  // no interrupt: poll the status register
 #define SDHCI_FLAG_IRQ_MSI    (1u << 9)  // irq is an MSI vector (PCI)
 #define SDHCI_FLAG_NO_CD      (1u << 10) // card detect not wired: assume a card is present
+#define SDHCI_FLAG_NONCOHERENT_DMA (1u << 11) // the controller does not snoop the cpu caches:
+                                             // the driver flushes around every transfer and
+                                             // only DMAs buffers aligned to dma_align
 
 // sdhci_config.quirks
 #define SDHCI_QUIRK_CAP_CLOCK_BASE_BROKEN (1u << 0)  // CAPABILITIES base clock is wrong
@@ -90,6 +93,8 @@ struct sdhci_config {
     uint32_t base_clock_hz;    // 0 = from CAPABILITIES (unless CAP_CLOCK_BASE_BROKEN)
     uint32_t max_clock_hz;     // 0 = the base clock
     uint32_t max_request_bytes; // 0 = 256 KiB
+    uint32_t dma_align;        // buffer alignment and size granule for DMA, 0 = 4; a cache
+                               // line for SDHCI_FLAG_NONCOHERENT_DMA
     const struct sdhci_platform_ops *ops;  // may be NULL
     void *cookie;
 };

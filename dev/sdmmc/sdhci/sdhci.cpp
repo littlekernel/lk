@@ -7,6 +7,7 @@
  */
 #include "sdhci.h"
 
+#include <arch/defines.h>
 #include <arch/ops.h>
 #include <dev/sdmmc/protocol.h>
 #include <kernel/mutex.h>
@@ -76,6 +77,9 @@ sdhci_host::sdhci_host(const sdhci_config &cfg)
 sdhci_host::~sdhci_host() {
     if (desc_table_) {
         vmm_free_region(vmm_get_kernel_aspace(), (vaddr_t)desc_table_);
+    }
+    if (bounce_) {
+        vmm_free_region(vmm_get_kernel_aspace(), (vaddr_t)bounce_);
     }
     free(runs_);
     event_destroy(&irq_event_);
@@ -320,8 +324,20 @@ status_t sdhci_host::request(sdmmc::request &req) {
 
     uint16_t mode = 0;
     bool use_dma = false;
+    bool bounced = false;
     if (d) {
-        use_dma = prepare_dma(*d) == NO_ERROR;
+        const size_t len = (size_t)d->block_size * d->blocks;
+        if (dma_enabled()) {
+            use_dma = prepare_dma(d->buf, len, d->write) == NO_ERROR;
+            if (!use_dma && bounce_ && len <= bounce_size_) {
+                // a buffer the engine cannot take directly goes through the aligned copy
+                if (d->write) {
+                    memcpy(bounce_, d->buf, len);
+                }
+                use_dma = prepare_dma(bounce_, len, d->write) == NO_ERROR;
+                bounced = use_dma;
+            }
+        }
         if (use_dma) {
             mode |= XFER_DMA_EN;
         }
@@ -429,6 +445,16 @@ status_t sdhci_host::request(sdmmc::request &req) {
         }
         d->bytes_done = d->blocks * d->block_size;
         rmb();
+        if (use_dma && !d->write) {
+            uint8_t *dma_buf = bounced ? bounce_ : static_cast<uint8_t *>(d->buf);
+            if (noncoherent_) {
+                // drop anything the cpu pulled in while the controller was writing
+                arch_invalidate_cache_range((addr_t)dma_buf, d->bytes_done);
+            }
+            if (bounced) {
+                memcpy(d->buf, bounce_, d->bytes_done);
+            }
+        }
     } else if (busy_rsp) {
         err = wait_busy_end(R1B_TIMEOUT);
         if (err != NO_ERROR) {
@@ -506,6 +532,16 @@ status_t sdhci_host::setup_dma() {
         return ERR_NO_MEMORY;
     }
 
+    // a page aligned copy buffer for transfers the engine cannot address directly
+    bounce_size_ = PAGE_ALIGN(max_request);
+    snprintf(str, sizeof(str), "sdhci %s bounce", name());
+    err = vmm_alloc_contiguous(vmm_get_kernel_aspace(), str, bounce_size_, (void **)&bounce_, 0, 0,
+                               ARCH_MMU_FLAG_PERM_READ | ARCH_MMU_FLAG_PERM_WRITE | ARCH_MMU_FLAG_CACHED);
+    if (err != NO_ERROR) {
+        bounce_ = nullptr;
+        bounce_size_ = 0;
+    }
+
     uint8_t hc1 = read8(HOST_CONTROL1) & ~HC1_DMA_MASK;
     if (dma_mode_ == dma_mode::adma2_64_v4) {
         v4_mode_ = true;
@@ -528,18 +564,18 @@ status_t sdhci_host::setup_dma() {
     return NO_ERROR;
 }
 
-// Build the descriptor table for a transfer. ERR_NOT_SUPPORTED means use PIO.
-status_t sdhci_host::prepare_dma(const sdmmc::transfer &d) {
+// Build the descriptor table for a transfer. ERR_NOT_SUPPORTED means the buffer is not
+// one the engine can take (alignment, reach, too fragmented).
+status_t sdhci_host::prepare_dma(void *buf, size_t len, bool write) {
     if (dma_mode_ == dma_mode::none) {
         return ERR_NOT_SUPPORTED;
     }
-    const size_t len = (size_t)d.block_size * d.blocks;
-    if (((uintptr_t)d.buf & 3) || (len & 3)) {
+    if (((uintptr_t)buf & (dma_align_ - 1)) || (len & (dma_align_ - 1))) {
         return ERR_NOT_SUPPORTED;
     }
 
     size_t run_count = desc_count_;
-    status_t err = vm_va_to_pa_runs(d.buf, len, ADMA2_MAX_RUN, runs_, &run_count);
+    status_t err = vm_va_to_pa_runs(buf, len, ADMA2_MAX_RUN, runs_, &run_count);
     if (err != NO_ERROR) {
         return ERR_NOT_SUPPORTED;
     }
@@ -600,6 +636,15 @@ status_t sdhci_host::prepare_dma(const sdmmc::transfer &d) {
     // mark the last one
     reinterpret_cast<adma2_desc32 *>(desc_table_ + (n - 1) * desc_size_)->attr |= ADMA_END;
 
+    if (noncoherent_) {
+        // the controller reads the table and the buffer straight from memory
+        arch_clean_cache_range((addr_t)desc_table_, n * desc_size_);
+        if (write) {
+            arch_clean_cache_range((addr_t)buf, len);
+        } else {
+            arch_clean_invalidate_cache_range((addr_t)buf, len);
+        }
+    }
     wmb();
     write32(ADMA_ADDRESS, desc_table_pa_);
     write32(ADMA_ADDRESS + 4, (uint64_t)desc_table_pa_ >> 32);
@@ -1060,7 +1105,12 @@ status_t sdhci_host::init() {
     c.f_max_hz = cfg_.max_clock_hz ? cfg_.max_clock_hz : base_clock_hz_;
     c.max_request_bytes = cfg_.max_request_bytes ? cfg_.max_request_bytes : DEFAULT_MAX_REQUEST;
     c.max_block_size = 512;
-    c.dma_align = 4;
+    noncoherent_ = cfg_.flags & SDHCI_FLAG_NONCOHERENT_DMA;
+    dma_align_ = cfg_.dma_align ? cfg_.dma_align : 4;
+    if (noncoherent_ && dma_align_ < CACHE_LINE) {
+        dma_align_ = CACHE_LINE;
+    }
+    c.dma_align = dma_align_;
     set_caps(c);
 
     err = setup_dma();

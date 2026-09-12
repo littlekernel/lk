@@ -233,7 +233,10 @@ void arch_enter_uspace(vaddr_t entry_point, vaddr_t user_stack_top) {
 }
 #endif
 
-/* unimplemented cache operations */
+/* cache operations: RISCV_NO_CACHE_OPS makes them no-ops for coherent systems,
+ * RISCV_PLATFORM_CACHE_OPS leaves them to the platform (there is no standard way
+ * without Zicbom, e.g. the SiFive cache controller's flush register), otherwise
+ * they are unimplemented */
 #if RISCV_NO_CACHE_OPS
 void arch_disable_cache(uint flags) {}
 void arch_enable_cache(uint flags) {}
@@ -242,6 +245,8 @@ void arch_clean_cache_range(addr_t start, size_t len) {}
 void arch_clean_invalidate_cache_range(addr_t start, size_t len) {}
 void arch_invalidate_cache_range(addr_t start, size_t len) {}
 void arch_sync_cache_range(addr_t start, size_t len) {}
+#elif RISCV_PLATFORM_CACHE_OPS
+/* provided by the platform */
 #else
 void arch_disable_cache(uint flags) {
     PANIC_UNIMPLEMENTED;
