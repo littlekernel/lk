@@ -18,8 +18,6 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 - Console output serialization, per-thread line buffers [branch: console-output-serialization] [#485]
     - compiles, never booted, 332 behind, conflicts in kernel/thread.c and top/debug.c
     - its console_ring_wake() poll loop waits on the preempt_disable work
-- SD/MMC stack [branch: sdmmc]
-    - merge + push; then board GPT check, card-detect hotplug, erase/TRIM, SDIO, CQE
 - nRF54L15 + nrfx 3.14 roll [branch: nrfx-3.14-roll]
 
 ## Planned (plan written, no code)
@@ -126,6 +124,12 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 - INTx lines cannot be shared on arm_gic / riscv_plic (one handler per vector)
     - a second registration prints a warning and replaces the first
 - Console input: pc has a private buffer, qemu-virt-riscv sets no CONSOLE_HAS_INPUT_BUFFER; put both on lib/io's
+- SD/MMC (docs/sdmmc.md): card-detect hotplug, erase/TRIM, SDIO, CQE
+    - error recovery and the fallback from HS200/HS400 to high speed have only run against the fake host, MSI not at all
+    - retune on CRC errors; write protect (CSD bits and the slot's switch) is only noticed when a write fails
+    - dwcmshc delay code sweep stops at a window one code wide
+    - eMMC: the CMD13 after an HS_TIMING switch goes out at the old host timing, JESD84-B51 wants the new one
+    - run the sdhci driver on QEMU card images in CI; only the fake host tests run there
 - USB client: more classes? (only cdcserial + bulktest) hid, mass storage, ecm
 - Virtio: handle partial transfers (block ignores the used ring len)
 - virtio_pci_init counts the devices whose init failed, not the ones that worked
@@ -136,6 +140,8 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 
 ## lib
 
+- bio: bnum_t is 32 bits, which ends at 2TB with 512 byte blocks; widen it through the read_block/write_block hooks
+    - virtio-block truncates a larger capacity; ahci and sdmmc refuse the device
 - Graphics layer: rethink lib/gfx, lib/gfxconsole and dev/display.h together
     - pc's fb_console is its own 32bpp path beside them; lib/gfx has no indexed (palette) format
     - display.h has no mode setting, no palette and no banked/shadowed framebuffer story
@@ -243,6 +249,8 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 
 ## Recently landed
 
+- ~~SD/MMC stack: card core with fake host tests, generic SDHCI driver (PIO, ADMA2, UHS, HS400ES), P550 eMMC and SD slot, `-D`/`-E` card images in do-qemux86 and do-qemuriscv (docs/sdmmc.md)~~
+- ~~bio_read/bio_write past 4GB: the block number was computed in 32 bits, so bcache users (FAT, ext2) wrapped to the start of the device~~
 - ~~clang LTO on cortex-m; PendSV assert that only fires on real hardware; UP arm64 spin_trylock~~
 - ~~tcp server fixes: checked resets, repeated SYNs, SYN in TIME_WAIT [#580], accept queue, window probes, keepalives answered; run-tcp-stress.py with the host's TCP as the client; e1000 ring and virtio-net checksum fixes it turned up~~
 - ~~Fail the link when the image outgrows its ROM: `ROMSIZE` check in `arch/arm/system-twosegment.ld` and `arch/riscv/linker-twosegment.ld`~~

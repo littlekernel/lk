@@ -47,6 +47,7 @@ class fake_host final : public sdmmc::host {
 
         // fault injection
         bool fail_voltage_switch = false;  // set_ios rejects 1.8V signalling
+        bool no_power_cycle = false;       // power off leaves the card at its signalling level
         status_t tuning_error = NO_ERROR;  // execute_tuning result
         bool write_protect = false;        // writes are refused with WP_VIOLATION
         bool reject_part_switch = false;   // CMD6 to PARTITION_CONFIG gives SWITCH_ERROR

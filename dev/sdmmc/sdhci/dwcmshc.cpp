@@ -207,6 +207,10 @@ status_t sdhci_dwcmshc_execute_tuning(struct sdhci_host *h, uint8_t opcode, uint
 status_t sdhci_dwcmshc_hs400_dll_lock(struct sdhci_host *h) {
     const uint32_t at_ctrl = h->vendor_area() + DWC_AT_CTRL;
 
+    // a DLL that is already running flags an error when reprogrammed: start from off
+    h->write8(DWC_PHY_DLL_CTRL, 0);
+    spin(10);
+
     uint32_t ctrl = h->read32(at_ctrl);
     ctrl &= ~(3u << DWC_AT_CTRL_POST_CHANGE_DLY_SHIFT);
     ctrl |= 2u << DWC_AT_CTRL_POST_CHANGE_DLY_SHIFT;  // 2 cycle latency

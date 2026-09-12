@@ -78,3 +78,28 @@ fdt set /chosen bootargs "lk.autorun=ut+all;poweroff"
 ## Boot select switch
 
 SW1 as shipped is `ON,ON,OFF,ON` (BOOT_SEL 0b0010), boot from SPI flash. Leave it there.
+
+## SD card and eMMC
+
+Both DWC_mshc controllers come up through `platform/eic7700/mmc.c` and the generic SDHCI
+driver: `mmc0` is the eMMC soldered to the SOM (HS400 enhanced strobe, 8 bit, about
+240 MB/s) and `sd0` the microSD slot (SDR104, 4 bit, about 60 MB/s). Boot partitions are
+`mmc0boot0` and `mmc0boot1`. Both cards ship with GPT layouts, which `lib/partition` only
+sees as the protective MBR entry, so the file systems on them are not mounted yet.
+
+Things the hardware does that the code compensates for:
+
+- DMA masters do not snoop the cpu caches and the cores have no Zicbom, so the
+  controllers run with `SDHCI_FLAG_NONCOHERENT_DMA` and the platform flushes through the
+  L3 controller's flush-by-address register (`cache.c`). Without it the first ADMA
+  descriptor fetch reads stale memory and fails.
+- The slot's VDD is not switched, so a card that went to 1.8V stays there across a
+  software re-probe; `SDHCI_FLAG_NO_POWER_CYCLE` makes the core meet it at 1.8V. A board
+  reset does cycle the card.
+- The PHY drive strength and clock delay codes are the ones the P550 device tree carries
+  (eMMC 50 ohm / 0x17, SD 33 ohm / 0x29); tuning settles the eMMC on the same delay code
+  Linux reports.
+
+Useful checks: `sdmmc info sd0`, `sdhci dump mmc0`, `bio crc32 sd0 0 16777216` with
+`sdhci dma sd0 off` for a PIO comparison, and `bio rwtest sd0 17408 1015808` to exercise
+writes in the gap between the GPT entries and the first partition without touching data.

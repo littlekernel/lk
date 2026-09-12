@@ -133,6 +133,8 @@ enum : uint32_t {
     CAP_NO_MMC             = 1u << 19,  // skip the MMC probe
     CAP_NO_SDIO            = 1u << 20,
     CAP_NEEDS_POLL         = 1u << 21,  // no card detect interrupt
+    CAP_NO_POWER_CYCLE     = 1u << 22,  // power off does not remove the card's VDD: a card that
+                                        // switched to 1.8V stays there and must be identified there
 };
 
 struct caps {

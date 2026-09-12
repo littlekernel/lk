@@ -61,6 +61,8 @@ documents in the tree.
 
 - [PCI interrupts](pci_interrupts.md) - INTx and MSI routing: the device tree interrupt-map
   and msi-map, GICv2m frames and the GICv3 ITS
+- [SD/MMC](sdmmc.md) - the card stack, the host controller interface, the SDHCI driver and how
+  to test them
 - [spifs](../lib/fs/spifs/README.md) - a small flat filesystem for SPI NOR flash
 - [IRC client](irc.md) - `irc`, a full-screen client: windows, keys, commands
 - [Terminal support](term.md) - `lib/term`: key decoding, escape sequence output, the screen

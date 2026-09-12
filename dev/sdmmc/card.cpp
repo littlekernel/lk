@@ -49,6 +49,7 @@ void card::reset_state() {
     ocr_ = 0;
     high_capacity_ = false;
     signalling_1v8_ = false;
+    start_at_1v8_ = false;
     mmc_tried_fast_ = false;
     supports_cmd23_ = false;
     sd_v2_ = false;
@@ -346,21 +347,25 @@ status_t card::probe() {
     AutoLock probe_guard(probe_lock_);
     AutoLock guard(lock_);
 
+    const caps &c = host_.get_caps();
+
     unpublish_bdevs();
+    // a card that was already identified may be at 1.8V, which only a power cycle resets;
+    // where the host cannot really cut power the card stays there and is met at 1.8V
+    const bool stays_1v8 = card_at_1v8_ && (c.flags & CAP_NO_POWER_CYCLE);
     if (ios_.power_on) {
-        // a card that was already identified may be at 1.8V, which only power resets
         power_off();
     }
     reset_state();
+    start_at_1v8_ = stays_1v8;
 
     if (!host_.card_present()) {
         LTRACEF("%s: no card present\n", name());
         return ERR_NOT_FOUND;
     }
 
-    const caps &c = host_.get_caps();
     const sdmmc_signal_voltage init_vsig =
-        (c.flags & CAP_FIXED_1V8) ? SDMMC_SIGNAL_1V8 : SDMMC_SIGNAL_3V3;
+        (c.flags & CAP_FIXED_1V8) || start_at_1v8_ ? SDMMC_SIGNAL_1V8 : SDMMC_SIGNAL_3V3;
 
     status_t err = power_up(init_vsig);
     if (err != NO_ERROR) {

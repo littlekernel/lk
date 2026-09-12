@@ -53,6 +53,8 @@ struct sdhci_host;
 #define SDHCI_FLAG_POLL       (1u << 8)  // no interrupt: poll the status register
 #define SDHCI_FLAG_IRQ_MSI    (1u << 9)  // irq is an MSI vector (PCI)
 #define SDHCI_FLAG_NO_CD      (1u << 10) // card detect not wired: assume a card is present
+#define SDHCI_FLAG_NO_POWER_CYCLE (1u << 12) // the bus power bit does not cut the slot's VDD, so a
+                                             // card keeps its 1.8V signalling across a re-probe
 #define SDHCI_FLAG_NONCOHERENT_DMA (1u << 11) // the controller does not snoop the cpu caches:
                                              // the driver flushes around every transfer and
                                              // only DMAs buffers aligned to dma_align

@@ -112,6 +112,9 @@ class card final : public lk::list_hook<> {
     uint32_t ocr_ = 0;
     bool high_capacity_ = false;      // block rather than byte addressing
     bool signalling_1v8_ = false;     // the I/O lines are at 1.8V
+    bool start_at_1v8_ = false;       // identify at 1.8V without asking: the card never left it
+    bool card_at_1v8_ = false;        // accepted CMD11 and has not been met at 3.3V since; kept
+                                      // across a failed probe
     bool mmc_tried_fast_ = false;     // mmc_probe() got as far as a 200 MHz mode
     bool supports_cmd23_ = false;
     bool sd_v2_ = false;              // answered CMD8

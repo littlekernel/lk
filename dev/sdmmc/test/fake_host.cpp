@@ -189,7 +189,9 @@ status_t fake_host::set_ios(const ios &ios) {
         app_cmd_ = false;
         busy_ = false;
         switching_voltage_ = false;
-        signalling_1v8_ = false;
+        if (!cfg_.no_power_cycle) {
+            signalling_1v8_ = false;
+        }
         sd_fn_ = 0;
         current_part_ = 0;
         op_cond_polls_ = 0;
@@ -287,7 +289,8 @@ status_t fake_host::handle_sd(sdmmc::request &req, bool app) {
                     if (v2 && (c.arg & OCR_HCS)) {
                         ocr |= OCR_HCS;
                     }
-                    if (v2 && (c.arg & OCR_S18) && cfg_.sd_s18a) {
+                    // a card already at 1.8V does not offer the switch again
+                    if (v2 && (c.arg & OCR_S18) && cfg_.sd_s18a && !signalling_1v8_) {
                         ocr |= OCR_S18;
                     }
                     state_ = R1_STATE_READY;

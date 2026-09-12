@@ -209,6 +209,9 @@ scripts/do-qemux86 -6 -k
 
 # With various devices (disk, network, display)
 scripts/do-qemux86 -6 -n -d disk.img -g
+
+# With an SD card or an eMMC on a PCI SDHCI controller (x86 and riscv scripts; see docs/sdmmc.md)
+scripts/do-qemux86 -6 -D sd.img -E emmc.img
 ```
 
 The do-qemu* scripts auto-build before launching QEMU, with the platform's default heap

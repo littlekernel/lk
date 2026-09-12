@@ -195,7 +195,8 @@ static const struct sdhci_config sd_config = {
     .regs = MSHC_BASE_VIRT(1),
     .irq = IRQ_MSHC1,
     .name = "sd0",
-    .flags = SDHCI_FLAG_SD_ONLY | SDHCI_FLAG_DWC_MSHC |
+    // the slot's VDD is not switched, so a card at 1.8V stays there across a re-probe
+    .flags = SDHCI_FLAG_SD_ONLY | SDHCI_FLAG_DWC_MSHC | SDHCI_FLAG_NO_POWER_CYCLE |
              SDHCI_FLAG_NONCOHERENT_DMA | EIC7700_MSHC_EXTRA_FLAGS,
     .quirks = SDHCI_QUIRK_CAP_CLOCK_BASE_BROKEN | SDHCI_QUIRK_BROKEN_TIMEOUT_VAL,
     .max_clock_hz = 208000000,

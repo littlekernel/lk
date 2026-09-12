@@ -380,6 +380,29 @@ bool test_write_error(void) {
     END_TEST;
 }
 
+bool test_rescan_stays_at_1v8(void) {
+    BEGIN_TEST;
+    fake_host::config cfg;
+    cfg.caps_flags |= CAP_1V8_SIGNALING | CAP_SDR104 | CAP_NO_POWER_CYCLE;
+    cfg.f_max_hz = 208000000;
+    cfg.sd_s18a = true;
+    cfg.sd_uhs_support = 1u << SD_ACCESS_SDR104;
+    cfg.no_power_cycle = true;
+    scoped_host s(cfg, "fake_stay18");
+    ASSERT_EQ(NO_ERROR, s.err, "");
+    EXPECT_EQ(SDMMC_TIMING_UHS_SDR104, s.h.last_ios().timing, "");
+
+    // the slot cannot drop VDD, so the card is still at 1.8V: it is met there
+    card *c = card_by_name("fake_stay18");
+    ASSERT_NONNULL(c, "");
+    EXPECT_EQ(NO_ERROR, c->probe(), "");
+    EXPECT_EQ(1u, s.h.cmd_count(CMD11_VOLTAGE_SWITCH), "no second switch");
+    EXPECT_EQ(SDMMC_SIGNAL_1V8, s.h.last_ios().vsig, "");
+    EXPECT_EQ(SDMMC_TIMING_UHS_SDR104, s.h.last_ios().timing, "back at sdr104");
+    EXPECT_EQ(2u, s.h.tuning_count(), "");
+    END_TEST;
+}
+
 bool test_rescan(void) {
     BEGIN_TEST;
     fake_host::config cfg;
@@ -612,6 +635,30 @@ bool test_mmc_tuning_fails_steps_down(void) {
     END_TEST;
 }
 
+bool test_failed_rescan_remembers_1v8(void) {
+    BEGIN_TEST;
+    fake_host::config cfg;
+    cfg.caps_flags |= CAP_1V8_SIGNALING | CAP_SDR104 | CAP_NO_POWER_CYCLE | CAP_NO_MMC;
+    cfg.f_max_hz = 208000000;
+    cfg.sd_s18a = true;
+    cfg.sd_uhs_support = 1u << SD_ACCESS_SDR104;
+    cfg.no_power_cycle = true;
+    scoped_host s(cfg, "fake_fail18");
+    ASSERT_EQ(NO_ERROR, s.err, "");
+    card *c = card_by_name("fake_fail18");
+    ASSERT_NONNULL(c, "");
+    s.h.drop_command(CMD2_ALL_SEND_CID, 1);
+    EXPECT_EQ(ERR_NOT_FOUND, c->probe(), "");
+    EXPECT_EQ(NO_ERROR, c->probe(), "");
+    EXPECT_EQ(SDMMC_TIMING_UHS_SDR104, s.h.last_ios().timing, "met at 1.8V again");
+
+    // a garbled CMD8 there is a reason to try 3.3V, not to give up
+    s.h.drop_command(CMD8_SEND_IF_COND, 1, ERR_IO);
+    EXPECT_EQ(NO_ERROR, c->probe(), "");
+    EXPECT_EQ(SDMMC_SIGNAL_3V3, s.h.last_ios().vsig, "");
+    END_TEST;
+}
+
 } // namespace
 
 BEGIN_TEST_CASE(sdmmc_tests)
@@ -629,6 +676,7 @@ RUN_TEST(test_mmc_hs400)
 RUN_TEST(test_request_chunking)
 RUN_TEST(test_open_ended_stop)
 RUN_TEST(test_write_error)
+RUN_TEST(test_rescan_stays_at_1v8)
 RUN_TEST(test_rescan)
 RUN_TEST(test_broken_transfers)
 RUN_TEST(test_stop_status)
@@ -638,4 +686,5 @@ RUN_TEST(test_slow_ready)
 RUN_TEST(test_refused_cards)
 RUN_TEST(test_mmc_part_switch_refused)
 RUN_TEST(test_mmc_tuning_fails_steps_down)
+RUN_TEST(test_failed_rescan_remembers_1v8)
 END_TEST_CASE(sdmmc_tests)

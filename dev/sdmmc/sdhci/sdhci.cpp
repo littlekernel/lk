@@ -591,7 +591,7 @@ status_t sdhci_host::prepare_dma(void *buf, size_t len, bool write) {
                 const size_t to_boundary = DWC_ADMA_BOUNDARY - (addr & (DWC_ADMA_BOUNDARY - 1));
                 chunk = MIN(chunk, to_boundary);
             }
-            if (dma_mode_ == dma_mode::adma2_32 && (addr + chunk) > 0x100000000ull) {
+            if (dma_mode_ == dma_mode::adma2_32 && ((uint64_t)addr + chunk) > 0x100000000ull) {
                 return ERR_NOT_SUPPORTED;
             }
             if (n >= desc_count_) {
@@ -1092,6 +1092,9 @@ status_t sdhci_host::init() {
     }
     if (cfg_.flags & SDHCI_FLAG_SD_ONLY) {
         c.flags |= sdmmc::CAP_NO_MMC | sdmmc::CAP_NO_SDIO;
+    }
+    if (cfg_.flags & SDHCI_FLAG_NO_POWER_CYCLE) {
+        c.flags |= sdmmc::CAP_NO_POWER_CYCLE;
     }
     if (caps0_ & CAP_3V3) c.ocr_avail |= sdmmc::OCR_VDD_32_33 | sdmmc::OCR_VDD_33_34;
     if (caps0_ & CAP_3V0) c.ocr_avail |= sdmmc::OCR_VDD_29_30 | sdmmc::OCR_VDD_30_31;

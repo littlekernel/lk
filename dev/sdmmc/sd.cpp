@@ -80,6 +80,7 @@ status_t card::sd_voltage_switch() {
     if (err != NO_ERROR) {
         return err;
     }
+    card_at_1v8_ = true;
     thread_sleep(2);  // at least 1 ms
     if (!host_.card_busy()) {
         LTRACEF("%s: card did not drive DAT low after CMD11\n", name());
@@ -265,7 +266,14 @@ status_t card::sd_probe() {
                          !(c.flags & CAP_FIXED_1V8);
     bool try_1v8 = can_1v8;
 
-    for (int attempt = 0; attempt < 2; attempt++) {
+    // A card met at 1.8V (it never lost power since it switched) is identified there
+    // without CMD11; if that does not work out the attempt is repeated from 3.3V.
+    if (start_at_1v8_) {
+        try_1v8 = false;
+        signalling_1v8_ = true;
+    }
+
+    for (int attempt = 0; attempt < 3; attempt++) {
         status_t err = go_idle();
         if (err != NO_ERROR) {
             return err;
@@ -283,9 +291,24 @@ status_t card::sd_probe() {
             err = sd_send_op_cond(arg, &ocr_);
         }
         if (err != NO_ERROR) {
+            if (signalling_1v8_ && start_at_1v8_) {
+                LTRACEF("%s: no answer at 1.8V (%d), retrying at 3.3V\n", name(), err);
+                start_at_1v8_ = false;
+                signalling_1v8_ = false;
+                try_1v8 = can_1v8;
+                power_off();
+                err = power_up(SDMMC_SIGNAL_3V3);
+                if (err != NO_ERROR) {
+                    return err;
+                }
+                continue;
+            }
             // CMD55 not answered: not an SD card at all
             LTRACEF("%s: CMD8 or ACMD41 failed (%d)\n", name(), err);
             return err == ERR_TIMED_OUT || err == ERR_NOT_SUPPORTED ? ERR_NOT_FOUND : err;
+        }
+        if (!signalling_1v8_) {
+            card_at_1v8_ = false;
         }
         high_capacity_ = sd_v2_ && (ocr_ & OCR_HCS);
 
