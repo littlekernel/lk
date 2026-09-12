@@ -9,6 +9,7 @@
 
 #include <dev/sdmmc/types.h>
 #include <lk/compiler.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <sys/types.h>
 
