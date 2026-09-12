@@ -3,6 +3,7 @@
 MODULES += dev/block/ahci
 MODULES += dev/bus/pci
 MODULES += dev/net/e1000
+MODULES += dev/sdmmc/sdhci/pci
 
 ifeq ($(ARCH),x86)
 MODULES += dev/net/pcnet

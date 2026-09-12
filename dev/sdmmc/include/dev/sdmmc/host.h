@@ -176,8 +176,12 @@ class host {
   protected:
     host(const caps &c, const char *name) : caps_(c), name_(name) {}
 
+    // For a driver that only learns its capabilities after touching hardware; must be
+    // called before register_host().
+    void set_caps(const caps &c) { caps_ = c; }
+
   private:
-    const caps caps_;
+    caps caps_;
     const char *const name_;
 };
 
