@@ -18,12 +18,17 @@ using namespace sdmmc;
 
 namespace {
 
-// Registers a fake host for the duration of a test and takes it out again.
+// Registers a fake host for the duration of a test and takes it out again. The host
+// lives on the heap: with its card image it is too big for a 4 KiB test stack.
 struct scoped_host {
     scoped_host(const fake_host::config &cfg, const char *name)
-        : h(cfg, name), err(register_host(&h)) {}
-    ~scoped_host() { unregister_host(&h); }
-    fake_host h;
+        : hp(new fake_host(cfg, name)), h(*hp), err(register_host(hp)) {}
+    ~scoped_host() {
+        unregister_host(hp);
+        delete hp;
+    }
+    fake_host *hp;
+    fake_host &h;
     status_t err;
 };
 
