@@ -194,7 +194,6 @@ status_t sdhci_dwcmshc_execute_tuning(struct sdhci_host *h, uint8_t opcode, uint
     ctrl |= DWC_AT_CTRL_SW_TUNE_EN;
     h->write32(at_ctrl, ctrl);
     h->write32(at_stat, 0);
-    h->write16(COMMAND, 0);
 
     if (h->is_emmc()) {
         status_t err = sdhci_dwcmshc_tune_delay_code(h, opcode, delay_fallback);
