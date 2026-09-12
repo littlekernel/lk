@@ -182,7 +182,7 @@ static const struct sdhci_config emmc_config = {
     .regs = MSHC_BASE_VIRT(0),
     .irq = IRQ_MSHC0,
     .name = "mmc0",
-    .flags = SDHCI_FLAG_EMMC | SDHCI_FLAG_FIXED_1V8 | SDHCI_FLAG_DWC_MSHC |
+    .flags = SDHCI_FLAG_EMMC | SDHCI_FLAG_FIXED_1V8 | SDHCI_FLAG_DWC_MSHC | SDHCI_FLAG_HS400ES |
              SDHCI_FLAG_NONCOHERENT_DMA | EIC7700_MSHC_EXTRA_FLAGS,
     .quirks = SDHCI_QUIRK_CAP_CLOCK_BASE_BROKEN | SDHCI_QUIRK_BROKEN_TIMEOUT_VAL,
     .max_clock_hz = 200000000,
