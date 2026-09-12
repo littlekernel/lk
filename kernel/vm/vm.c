@@ -169,6 +169,52 @@ void *paddr_to_kvaddr_search(paddr_t pa) {
     return NULL;
 }
 
+status_t vm_va_to_pa_runs(const void *va, size_t len, size_t max_run_len,
+                          struct vm_pa_run *runs, size_t *run_count) {
+    const size_t max_runs = *run_count;
+    *run_count = 0;
+
+    LTRACEF("va %p len %zu max_run_len %zu\n", va, len, max_run_len);
+
+    const uint8_t *ptr = va;
+    size_t remaining = len;
+    size_t index = 0;
+    while (remaining > 0) {
+        const paddr_t pa = vaddr_to_paddr((void *)ptr);
+        if (pa == 0) {
+            LTRACEF("could not map va %p to pa\n", ptr);
+            return ERR_INVALID_ARGS;
+        }
+        size_t run_len = MIN(PAGE_SIZE - (pa & (PAGE_SIZE - 1)), remaining);
+
+        // extend the previous run if this page is physically adjacent
+        if (index > 0 && runs[index - 1].address + runs[index - 1].length == pa &&
+            (max_run_len == 0 || runs[index - 1].length + run_len <= max_run_len)) {
+            runs[index - 1].length += run_len;
+            LTRACEF_LEVEL(2, "  run %zu: addr %#lx len %zu - merged\n", index - 1,
+                          runs[index - 1].address, runs[index - 1].length);
+        } else {
+            if (index >= max_runs) {
+                return ERR_NOT_ENOUGH_BUFFER;
+            }
+            if (max_run_len != 0 && run_len > max_run_len) {
+                run_len = max_run_len;
+            }
+            runs[index].address = pa;
+            runs[index].length = run_len;
+            LTRACEF_LEVEL(2, "  run %zu: addr %#lx len %zu - new\n", index,
+                          runs[index].address, runs[index].length);
+            index++;
+        }
+
+        ptr += run_len;
+        remaining -= run_len;
+    }
+    *run_count = index;
+
+    return NO_ERROR;
+}
+
 paddr_t vaddr_to_paddr(void *ptr) {
     vmm_aspace_t *aspace = vaddr_to_aspace(ptr);
     if (!aspace)

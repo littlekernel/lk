@@ -204,6 +204,20 @@ void *kvaddr_get_range(size_t *size_return);
 // virtual to physical
 paddr_t vaddr_to_paddr(void *va);
 
+// A physically contiguous piece of a virtual buffer.
+struct vm_pa_run {
+    paddr_t address;
+    size_t length;
+};
+
+// Split the virtual buffer [va, va + len) into physically contiguous runs, merging
+// pages that happen to be adjacent, with no run longer than max_run_len (0 = unlimited).
+// On entry *run_count holds the capacity of runs; on return the number filled in.
+// Fails with ERR_NOT_ENOUGH_BUFFER if more runs are needed and ERR_INVALID_ARGS if
+// any page is not mapped. For handing a buffer to a DMA engine's descriptor list.
+status_t vm_va_to_pa_runs(const void *va, size_t len, size_t max_run_len,
+                          struct vm_pa_run *runs, size_t *run_count);
+
 // vm_page_t to physical address
 paddr_t vm_page_to_paddr(const vm_page_t *page);
 

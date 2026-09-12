@@ -194,62 +194,6 @@ status_t ahci_port::find_free_cmdslot(uint *slot_out) {
     // return next_slot++ % command_slots_;
 }
 
-struct ahci_mem_run {
-    paddr_t address;
-    size_t length;
-};
-
-namespace {
-
-// convert a virtual buffer into a list of physical runs suitable for programming into AHCI PRDT entries.
-// TODO: consider moving into some sort of shared library if needed elsewhere.
-status_t virtual_to_pa_runs(const void *buf, const size_t len,
-                            struct ahci_mem_run *runs,
-                            size_t *run_count) {
-    const size_t max_runs = *run_count;
-    *run_count = 0;
-
-    const uint8_t *ptr = static_cast<const uint8_t *>(buf);
-
-    LTRACEF("buf %p len %zu\n", buf, len);
-
-    size_t remaining = len;
-    size_t index = 0;
-    while (remaining > 0) {
-        const paddr_t pa = vaddr_to_paddr((void *)ptr);
-        if (pa == 0) {
-            LTRACEF("virtual_to_pa_runs: could not map va %p to pa\n", ptr);
-            return ERR_INVALID_ARGS;
-        }
-        const size_t run_len = MIN(PAGE_SIZE - (pa & (PAGE_SIZE - 1)), remaining);
-
-        // see if we can merge with the previous run
-        if (index > 0 &&
-            runs[index - 1].address + runs[index - 1].length == pa &&
-            runs[index - 1].length + run_len <= ahci_port::MAX_PRDT_RUN_LENGTH) {
-            runs[index - 1].length += run_len;
-            LTRACEF_LEVEL(2, "  run %zu: addr %#lx len %zu - merged\n", index - 1, runs[index - 1].address, runs[index - 1].length);
-        } else {
-            // set up a new run
-            if (index >= max_runs) {
-                return ERR_NOT_ENOUGH_BUFFER;
-            }
-            runs[index].address = pa;
-            runs[index].length = run_len;
-            LTRACEF_LEVEL(2, "  run %zu: addr %#lx len %zu - new\n", index, runs[index].address, runs[index].length);
-            index++;
-        }
-
-        ptr += run_len;
-        remaining -= run_len;
-    }
-    *run_count = index;
-
-    return NO_ERROR;
-}
-
-} // namespace
-
 // Queue a command to the AHCI port, finding a slot, setting up the PRDT entries, and kicking the command engine.
 // Returns the slot number used in slot_out.
 status_t ahci_port::queue_command(const void *fis, size_t fis_len, void *buf, size_t buf_len, bool write, bool ncq, uint8_t tag, int *slot_out) {
@@ -260,9 +204,9 @@ status_t ahci_port::queue_command(const void *fis, size_t fis_len, void *buf, si
     DEBUG_ASSERT(buf || buf_len == 0);
 
     // build a list of physical memory runs
-    ahci_mem_run runs[PRD_PER_CMD];
+    vm_pa_run runs[PRD_PER_CMD];
     size_t run_count = countof(runs);
-    status_t err = virtual_to_pa_runs(buf, buf_len, runs, &run_count);
+    status_t err = vm_va_to_pa_runs(buf, buf_len, MAX_PRDT_RUN_LENGTH, runs, &run_count);
     if (err != NO_ERROR) {
         return err;
     }
