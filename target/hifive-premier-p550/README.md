@@ -84,8 +84,8 @@ SW1 as shipped is `ON,ON,OFF,ON` (BOOT_SEL 0b0010), boot from SPI flash. Leave i
 Both DWC_mshc controllers come up through `platform/eic7700/mmc.c` and the generic SDHCI
 driver: `mmc0` is the eMMC soldered to the SOM (HS400 enhanced strobe, 8 bit, about
 240 MB/s) and `sd0` the microSD slot (SDR104, 4 bit, about 60 MB/s). Boot partitions are
-`mmc0boot0` and `mmc0boot1`. Both cards ship with GPT layouts, which `lib/partition` only
-sees as the protective MBR entry, so the file systems on them are not mounted yet.
+`mmc0boot0` and `mmc0boot1`. Both cards ship with GPT layouts, which `lib/partition`
+publishes as `sd0p0`, `mmc0p0` and so on; `bio partdump sd0` prints the tables.
 
 Things the hardware does that the code compensates for:
 

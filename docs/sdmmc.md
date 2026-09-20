@@ -50,7 +50,7 @@ writes, since that order (clock stop, mode, voltage, clock start) is controller 
 - A rescan publishes new block devices. A handle opened before it, such as that of a mounted
   file system, stays valid until it is closed but every access fails.
 - Devices are named after the host (`sd0`, `mmc0`, `sdhci0`). `lib/partition` scans them
-  when it is in the build (MBR only; a GPT shows up as its protective entry).
+  when it is in the build (MBR and GPT).
 
 Console: `sdmmc list`, `sdmmc info <host>`, `sdmmc rescan <host>`, `sdmmc retune <host>`,
 and for SDHCI hosts `sdhci dump <host>` and `sdhci dma <host> on|off`. `bio rwtest` writes
