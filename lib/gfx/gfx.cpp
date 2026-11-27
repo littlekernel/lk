@@ -47,6 +47,11 @@ struct gfx_ops {
     void (*fillrect)(gfx_surface *s, uint x, uint y, uint w, uint h, uint32_t pixel);
     void (*copyrect)(gfx_surface *s, uint x, uint y, uint w, uint h, uint x2, uint y2);
     void (*line)(gfx_surface *s, uint x1, uint y1, uint x2, uint y2, uint32_t pixel);
+    // all of src (clipped to w x h) to dx, dy: a surface of the same format, copied
+    void (*blit)(gfx_surface *dst, const gfx_surface *src, uint dx, uint dy, uint w, uint h);
+    // an ARGB 8888 surface, blended by its alpha
+    void (*blend_argb)(gfx_surface *dst, const gfx_surface *src, uint dx, uint dy, uint w,
+                       uint h);
     uint pixelsize;
 };
 
@@ -58,6 +63,11 @@ typedef unsigned long __attribute__((may_alias)) fill_word;
 template <typename T>
 inline T *pixel_at(gfx_surface *s, uint x, uint y) {
     return static_cast<T *>(s->ptr) + (size_t)y * s->stride + x;
+}
+
+template <typename T>
+inline const T *pixel_at(const gfx_surface *s, uint x, uint y) {
+    return static_cast<const T *>(s->ptr) + (size_t)y * s->stride + x;
 }
 
 // Fills spans of pixels of a whole byte size with one value. The value is looked at once,
@@ -120,24 +130,6 @@ private:
     fill_word word_;
 };
 
-// Move n pixels of a whole byte size; the spans may overlap. memmove when the two are aligned
-// alike, so it can move words, and otherwise a pixel at a time: a generic libc moves bytes
-// when the two pointers are misaligned relative to each other.
-template <typename T>
-void move_span(T *d, const T *s, size_t n) {
-    if (sizeof(T) >= sizeof(fill_word) || ((uintptr_t)d - (uintptr_t)s) % sizeof(fill_word) == 0) {
-        memmove(d, s, n * sizeof(T));
-    } else if (d < s || d >= s + n) {
-        for (size_t i = 0; i < n; i++) {
-            d[i] = s[i];
-        }
-    } else {
-        for (size_t i = n; i-- > 0;) {
-            d[i] = s[i];
-        }
-    }
-}
-
 // Bresenham from the midpoint, both ends drawn. The cursor plots the current pixel and
 // steps by one pixel in x or y, either sign.
 template <typename Cursor>
@@ -181,6 +173,21 @@ struct store_bytes {
     using pixel = T;
 
     static void set(gfx_surface *s, uint x, uint y, uint32_t v) { *pixel_at<T>(s, x, y) = (T)v; }
+    static uint32_t get(const gfx_surface *s, uint x, uint y) { return *pixel_at<T>(s, x, y); }
+
+    // pixels x.. of row y, indexed from 0
+    struct row {
+        T *p;
+        row(gfx_surface *s, uint x, uint y) : p(pixel_at<T>(s, x, y)) {}
+        uint32_t get(uint i) const { return p[i]; }
+        void set(uint i, uint32_t v) const { p[i] = (T)v; }
+    };
+
+    static void blit(gfx_surface *d, const gfx_surface *src, uint dx, uint dy, uint w, uint h) {
+        for (uint j = 0; j < h; j++) {
+            memmove(pixel_at<T>(d, dx, dy + j), pixel_at<T>(src, 0, j), (size_t)w * sizeof(T));
+        }
+    }
 
     static void fillrect(gfx_surface *s, uint x, uint y, uint w, uint h, uint32_t v) {
         const span_filler<T> filler((T)v);
@@ -205,7 +212,7 @@ struct store_bytes {
         T *dst = pixel_at<T>(s, x2, y2);
         if (w == s->stride) {
             // whole rows with no padding: one move
-            move_span(dst, src, (size_t)w * h);
+            memmove(dst, src, (size_t)w * h * sizeof(T));
             return;
         }
         const ptrdiff_t stride = s->stride;
@@ -213,11 +220,11 @@ struct store_bytes {
             src += stride * (h - 1);
             dst += stride * (h - 1);
             for (uint j = 0; j < h; j++, src -= stride, dst -= stride) {
-                move_span(dst, src, w);
+                memmove(dst, src, (size_t)w * sizeof(T));
             }
         } else {
             for (uint j = 0; j < h; j++, src += stride, dst += stride) {
-                move_span(dst, src, w);
+                memmove(dst, src, (size_t)w * sizeof(T));
             }
         }
     }
@@ -272,6 +279,41 @@ struct store_mono1 {
             *p |= bit(x);
         } else {
             *p &= (uint8_t)~bit(x);
+        }
+    }
+
+    static uint32_t get(const gfx_surface *s, uint x, uint y) {
+        const uint8_t *row = static_cast<const uint8_t *>(s->ptr) + (size_t)y * s->stride;
+        return (row[x >> 3] & bit(x)) ? 1 : 0;
+    }
+
+    // pixels x.. of row y, indexed from 0
+    struct row {
+        uint8_t *p;
+        uint x;
+        row(gfx_surface *s, uint x_, uint y) : p(row_at(s, y)), x(x_) {}
+        uint32_t get(uint i) const { return (p[(x + i) >> 3] & bit(x + i)) ? 1 : 0; }
+        void set(uint i, uint32_t v) const {
+            if (v) {
+                p[(x + i) >> 3] |= bit(x + i);
+            } else {
+                p[(x + i) >> 3] &= (uint8_t)~bit(x + i);
+            }
+        }
+    };
+
+    static void blit(gfx_surface *d, const gfx_surface *src, uint dx, uint dy, uint w, uint h) {
+        // a destination on a byte boundary takes whole bytes, the rest goes a pixel at a time
+        const uint whole = ((dx & 7) == 0) ? (w & ~7u) : 0;
+        for (uint j = 0; j < h; j++) {
+            if (whole) {
+                memmove(row_at(d, dy + j) + (dx >> 3),
+                        static_cast<const uint8_t *>(src->ptr) + (size_t)j * src->stride,
+                        whole >> 3);
+            }
+            for (uint i = whole; i < w; i++) {
+                set(d, dx + i, dy + j, get(src, i, j));
+            }
         }
     }
 
@@ -370,12 +412,38 @@ struct store_mono1 {
     }
 };
 
-// colour formats: how an ARGB 8888 colour is stored, and in what
+// v / 255 rounded to nearest, exact for v in [0, 255 * 255]
+inline uint32_t div255_round(uint32_t v) {
+    v += 128;
+    return (v + (v >> 8)) >> 8;
+}
+
+// source over destination, non premultiplied. The colour treats the destination as
+// opaque; the alpha composes, so an opaque destination stays opaque. Red and blue go
+// through together, 16 bits apart, which is room for each product and the rounding.
+__ALWAYS_INLINE inline uint32_t alpha32_over(uint32_t dest, uint32_t src) {
+    const uint32_t a = src >> 24;
+    const uint32_t ainv = 255 - a;
+
+    uint32_t rb = (src & 0xff00ff) * a + (dest & 0xff00ff) * ainv + 0x800080;
+    rb = ((rb + ((rb >> 8) & 0xff00ff)) >> 8) & 0xff00ff;
+    const uint32_t g = div255_round(((src >> 8) & 0xff) * a + ((dest >> 8) & 0xff) * ainv);
+
+    return (a + div255_round((dest >> 24) * ainv)) << 24 | rb | g << 8;
+}
+
+// colour formats: how an ARGB 8888 colour is stored, and in what, and back (opaque, the
+// components widened by repeating their bits)
 
 struct fmt_rgb565 {
     using store = store_bytes<uint16_t>;
     static constexpr uint32_t from_argb(uint32_t c) {
         return ((c >> 3) & 0x1f) | ((c >> 10) & 0x3f) << 5 | ((c >> 19) & 0x1f) << 11;
+    }
+    static constexpr uint32_t to_argb(uint32_t p) {
+        const uint32_t r = (p >> 11) & 0x1f, g = (p >> 5) & 0x3f, b = p & 0x1f;
+        return 0xff000000 | ((r << 3) | (r >> 2)) << 16 | ((g << 2) | (g >> 4)) << 8 |
+               ((b << 3) | (b >> 2));
     }
 };
 
@@ -384,6 +452,11 @@ struct fmt_rgb332 {
     static constexpr uint32_t from_argb(uint32_t c) {
         return ((c >> 6) & 0x3) | ((c >> 13) & 0x7) << 2 | ((c >> 21) & 0x7) << 5;
     }
+    static constexpr uint32_t to_argb(uint32_t p) {
+        const uint32_t r = (p >> 5) & 0x7, g = (p >> 2) & 0x7, b = p & 0x3;
+        return 0xff000000 | ((r << 5) | (r << 2) | (r >> 1)) << 16 |
+               ((g << 5) | (g << 2) | (g >> 1)) << 8 | (b * 0x55);
+    }
 };
 
 struct fmt_rgb2220 {
@@ -391,12 +464,17 @@ struct fmt_rgb2220 {
     static constexpr uint32_t from_argb(uint32_t c) {
         return ((c >> 6) & 0x3) << 2 | ((c >> 14) & 0x3) << 4 | ((c >> 22) & 0x3) << 6;
     }
+    static constexpr uint32_t to_argb(uint32_t p) {
+        return 0xff000000 | (((p >> 6) & 0x3) * 0x55) << 16 | (((p >> 4) & 0x3) * 0x55) << 8 |
+               (((p >> 2) & 0x3) * 0x55);
+    }
 };
 
 // ARGB 8888 and xRGB 8888 both store the colour as given
 struct fmt_argb8888 {
     using store = store_bytes<uint32_t>;
     static constexpr uint32_t from_argb(uint32_t c) { return c; }
+    static constexpr uint32_t to_argb(uint32_t p) { return p; }
 };
 
 // Rec. 709 luma
@@ -405,12 +483,14 @@ struct fmt_mono8 {
     static constexpr uint32_t from_argb(uint32_t c) {
         return (((c >> 16) & 0xff) * 218 + ((c >> 8) & 0xff) * 732 + (c & 0xff) * 74) >> 10;
     }
+    static constexpr uint32_t to_argb(uint32_t p) { return 0xff000000 | (p & 0xff) * 0x010101; }
 };
 
 // any colour but black is on
 struct fmt_mono1 {
     using store = store_mono1;
     static constexpr uint32_t from_argb(uint32_t c) { return (c & 0x00ffffff) ? 1 : 0; }
+    static constexpr uint32_t to_argb(uint32_t p) { return p ? 0xffffffff : 0xff000000; }
 };
 
 template <typename F>
@@ -424,10 +504,32 @@ void putpixel(gfx_surface *s, uint x, uint y, uint32_t argb) {
 }
 
 template <typename F>
+void blend_argb(gfx_surface *d, const gfx_surface *src, uint dx, uint dy, uint w, uint h) {
+    using row = typename F::store::row;
+    for (uint j = 0; j < h; j++) {
+        const uint32_t *sp = pixel_at<uint32_t>(src, 0, j);
+        const row dp(d, dx, dy + j);
+        for (uint i = 0; i < w; i++) {
+            const uint32_t c = sp[i];
+            const uint32_t a = c >> 24;
+            if (a == 0) {
+                continue;
+            }
+            if (a != 255) {
+                dp.set(i, F::from_argb(alpha32_over(F::to_argb(dp.get(i)), c)));
+            } else {
+                dp.set(i, F::from_argb(c));
+            }
+        }
+    }
+}
+
+template <typename F>
 constexpr gfx_ops make_ops(uint pixelsize) {
     using S = typename F::store;
     return gfx_ops{
-        &translate<F>, &putpixel<F>, &S::fillrect, &S::copyrect, &S::line, pixelsize,
+        &translate<F>, &putpixel<F>, &S::fillrect,  &S::copyrect,
+        &S::line,      &S::blit,     &blend_argb<F>, pixelsize,
     };
 }
 
@@ -449,32 +551,6 @@ const gfx_ops *ops_for(gfx_format format) {
         case GFX_FORMAT_MONO_1: return &ops_mono1;
         default: return nullptr;
     }
-}
-
-// v / 255 rounded to nearest, exact for v in [0, 255 * 255]
-inline uint32_t div255_round(uint32_t v) {
-    v += 128;
-    return (v + (v >> 8)) >> 8;
-}
-
-// source over destination, non premultiplied. The colour treats the destination as
-// opaque; the alpha composes, so an opaque destination stays opaque.
-uint32_t alpha32_over(uint32_t dest, uint32_t src) {
-    const uint32_t a = src >> 24;
-    if (a == 0) {
-        return dest;
-    } else if (a == 255) {
-        return src;
-    }
-    const uint32_t ainv = 255 - a;
-
-    uint32_t out = 0;
-    for (uint shift = 0; shift < 24; shift += 8) {
-        const uint32_t sc = (src >> shift) & 0xff;
-        const uint32_t dc = (dest >> shift) & 0xff;
-        out |= div255_round(sc * a + dc * ainv) << shift;
-    }
-    return out | (a + div255_round((dest >> 24) * ainv)) << 24;
 }
 
 } // namespace
@@ -550,44 +626,31 @@ uint32_t gfx_translate_color(const gfx_surface *surface, uint32_t color) {
 }
 
 /**
- * @brief  Copy pixels from source to dest; ARGB 8888 onto ARGB 8888 blends by source alpha.
+ * @brief  Copy a surface onto another at destx, desty.
+ *
+ * An ARGB 8888 source blends by its alpha onto a target of any format; any other source
+ * copies onto a target of the same format.
  */
 void gfx_surface_blend(struct gfx_surface *target, struct gfx_surface *source, uint destx, uint desty) {
-    DEBUG_ASSERT(target->format == source->format);
-
     LTRACEF("target %p, source %p, destx %u, desty %u\n", target, source, destx, desty);
 
-    if (destx >= target->width) {
-        return;
-    }
-    if (desty >= target->height) {
+    const bool blend = source->format == GFX_FORMAT_ARGB_8888;
+    if (!blend && source->format != target->format) {
+        dprintf(INFO, "gfx: no blend from format %d onto format %d\n", source->format,
+                target->format);
         return;
     }
 
+    if (destx >= target->width || desty >= target->height) {
+        return;
+    }
     const uint width = MIN(source->width, target->width - destx);
     const uint height = MIN(source->height, target->height - desty);
 
-    if (source->format == GFX_FORMAT_ARGB_8888 && target->format == GFX_FORMAT_ARGB_8888) {
-        for (uint j = 0; j < height; j++) {
-            const uint32_t *src = pixel_at<uint32_t>(source, 0, j);
-            uint32_t *dest = pixel_at<uint32_t>(target, destx, desty + j);
-            for (uint i = 0; i < width; i++) {
-                dest[i] = alpha32_over(dest[i], src[i]);
-            }
-        }
-    } else if (source->format == target->format && source->format != GFX_FORMAT_MONO_1 &&
-               (source->format == GFX_FORMAT_RGB_565 || source->format == GFX_FORMAT_RGB_x888 ||
-                source->format == GFX_FORMAT_MONO)) {
-        // an opaque format: a copy of each row
-        const size_t ps = target->pixelsize;
-        for (uint j = 0; j < height; j++) {
-            const uint8_t *src = static_cast<const uint8_t *>(source->ptr) + (size_t)j * source->stride * ps;
-            uint8_t *dest = static_cast<uint8_t *>(target->ptr) +
-                            ((size_t)(desty + j) * target->stride + destx) * ps;
-            memcpy(dest, src, width * ps);
-        }
+    if (blend) {
+        target->ops->blend_argb(target, source, destx, desty, width, height);
     } else {
-        panic("gfx_surface_blend: unimplemented colorspace combination (source %d target %d)\n", source->format, target->format);
+        target->ops->blit(target, source, destx, desty, width, height);
     }
 }
 

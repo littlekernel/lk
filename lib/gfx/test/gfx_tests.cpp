@@ -547,14 +547,15 @@ void model_blit(test_surface &dst, const test_surface &src, uint dx, uint dy) {
     }
 }
 
-// the formats where a blend is a plain copy
+// every format but ARGB 8888 blends onto its own format as a copy
 bool blend_copies_opaque_formats() {
     BEGIN_TEST;
 
-    static const gfx_format formats[] = {GFX_FORMAT_RGB_565, GFX_FORMAT_RGB_x888,
-                                         GFX_FORMAT_MONO};
     rng_seed(5);
-    for (auto f : formats) {
+    for (auto f : kFormats) {
+        if (f == GFX_FORMAT_ARGB_8888) {
+            continue;
+        }
         test_surface dst{}, src{};
         ASSERT_TRUE(dst.init(f, 30, 20), "dst");
         ASSERT_TRUE(src.init(f, 11, 7), "src");
@@ -572,6 +573,32 @@ bool blend_copies_opaque_formats() {
     END_TEST;
 }
 
+// the ARGB 8888 colour a stored value stands for: opaque, each component widened by
+// repeating its bits
+uint32_t model_to_argb(gfx_format f, uint32_t p) {
+    auto widen = [](uint32_t v, uint bits) {
+        uint32_t out = 0;
+        for (int shift = 8 - (int)bits; shift > -(int)bits; shift -= (int)bits) {
+            out |= shift >= 0 ? v << shift : v >> -shift;
+        }
+        return out & 0xff;
+    };
+    auto rgb = [](uint32_t r, uint32_t g, uint32_t b) { return 0xff000000 | r << 16 | g << 8 | b; };
+    switch (f) {
+        case GFX_FORMAT_RGB_565:
+            return rgb(widen(p >> 11, 5), widen((p >> 5) & 0x3f, 6), widen(p & 0x1f, 5));
+        case GFX_FORMAT_RGB_332:
+            return rgb(widen(p >> 5, 3), widen((p >> 2) & 0x7, 3), widen(p & 0x3, 2));
+        case GFX_FORMAT_RGB_2220:
+            return rgb(widen(p >> 6, 2), widen((p >> 4) & 0x3, 2), widen((p >> 2) & 0x3, 2));
+        case GFX_FORMAT_ARGB_8888:
+        case GFX_FORMAT_RGB_x888: return p;
+        case GFX_FORMAT_MONO: return rgb(p, p, p);
+        case GFX_FORMAT_MONO_1: return p ? 0xffffffff : 0xff000000;
+        default: return 0;
+    }
+}
+
 // source over destination, non premultiplied, rounded to nearest; the colour treats the
 // destination as opaque, the alpha composes
 uint32_t model_over(uint32_t d, uint32_t src) {
@@ -585,36 +612,60 @@ uint32_t model_over(uint32_t d, uint32_t src) {
     return out | (a + (da * (255 - a) + 127) / 255) << 24;
 }
 
-bool blend_argb_alpha() {
+bool blend_argb_onto_every_format() {
     BEGIN_TEST;
 
     rng_seed(11);
-    test_surface dst{}, src{};
-    ASSERT_TRUE(dst.init(GFX_FORMAT_ARGB_8888, 24, 16), "dst");
-    ASSERT_TRUE(src.init(GFX_FORMAT_ARGB_8888, 9, 6), "src");
-    // the noise already covers mid alphas; make sure of the two ends
-    src.set(src.mem + kGuard, 0, 0, 0x00123456);
-    src.set(src.mem + kGuard, 1, 0, 0xff654321);
-    memcpy(src.model, src.mem, src.len + 2 * kGuard);
-    for (int n = 0; n < 10; n++) {
-        const uint dx = random_coord(dst.width), dy = random_coord(dst.height);
-        gfx_surface_blend(dst.s, src.s, dx, dy);
-        if (dx < dst.width && dy < dst.height) {
-            const uint w = (uint)min64(src.width, dst.width - dx);
-            const uint h = (uint)min64(src.height, dst.height - dy);
-            for (uint j = 0; j < h; j++) {
-                for (uint i = 0; i < w; i++) {
-                    const uint32_t s = src.get(src.mem + kGuard, i, j);
-                    dst.mset(dx + i, dy + j, model_over(dst.mget(dx + i, dy + j), s));
+    for (auto f : kFormats) {
+        test_surface dst{}, src{};
+        ASSERT_TRUE(dst.init(f, 24, 16), "dst");
+        ASSERT_TRUE(src.init(GFX_FORMAT_ARGB_8888, 9, 6), "src");
+        // the noise covers mid alphas; make sure of the two ends
+        src.set(src.mem + kGuard, 0, 0, 0x00123456);
+        src.set(src.mem + kGuard, 1, 0, 0xff654321);
+        src.set(src.mem + kGuard, 2, 0, 0x01ffffff);
+        src.set(src.mem + kGuard, 3, 0, 0xfe000000);
+        memcpy(src.model, src.mem, src.len + 2 * kGuard);
+        for (int n = 0; n < 10; n++) {
+            const uint dx = random_coord(dst.width), dy = random_coord(dst.height);
+            gfx_surface_blend(dst.s, src.s, dx, dy);
+            if (dx < dst.width && dy < dst.height) {
+                const uint w = (uint)min64(src.width, dst.width - dx);
+                const uint h = (uint)min64(src.height, dst.height - dy);
+                for (uint j = 0; j < h; j++) {
+                    for (uint i = 0; i < w; i++) {
+                        const uint32_t s = src.get(src.mem + kGuard, i, j);
+                        if ((s >> 24) == 0) {
+                            continue; // transparent leaves every bit of the target alone
+                        }
+                        const uint32_t under = model_to_argb(f, dst.mget(dx + i, dy + j));
+                        dst.mset(dx + i, dy + j, model_convert(f, model_over(under, s)));
+                    }
                 }
             }
+            if (!dst.matches("argb blend")) {
+                unittest_printf("blend at %u,%u\n", dx, dy);
+                all_ok = false;
+                break;
+            }
         }
-        if (!dst.matches("argb blend")) {
-            unittest_printf("blend at %u,%u\n", dx, dy);
-            all_ok = false;
-            break;
-        }
+        EXPECT_TRUE(src.matches("argb blend source"));
+        dst.destroy();
+        src.destroy();
     }
+
+    END_TEST;
+}
+
+bool blend_other_formats_leaves_target() {
+    BEGIN_TEST;
+
+    rng_seed(12);
+    test_surface dst{}, src{};
+    ASSERT_TRUE(dst.init(GFX_FORMAT_RGB_332, 16, 8), "dst");
+    ASSERT_TRUE(src.init(GFX_FORMAT_RGB_565, 4, 4), "src");
+    gfx_surface_blend(dst.s, src.s, 2, 2);
+    EXPECT_TRUE(dst.matches("mismatched blend"));
     dst.destroy();
     src.destroy();
 
@@ -632,7 +683,8 @@ RUN_TEST(copyrect_mono1_aligned)
 RUN_TEST(clipping_huge_sizes)
 RUN_TEST(line_matches_model)
 RUN_TEST(blend_copies_opaque_formats)
-RUN_TEST(blend_argb_alpha)
+RUN_TEST(blend_argb_onto_every_format)
+RUN_TEST(blend_other_formats_leaves_target)
 END_TEST_CASE(gfx_tests)
 
 } // namespace

@@ -115,8 +115,8 @@ static void gfx_bench(uint w, uint h) {
     };
 
     printf("%ux%u offscreen; clear, scroll and putpixel (every pixel once) per frame\n", w, h);
-    printf("%-9s %9s %9s %9s %9s %9s %9s\n", "format", "clear us", "8x8 ns", "scroll us",
-           "pixels us", "line us", "blit64 us");
+    printf("%-9s %9s %9s %9s %9s %9s %9s %9s\n", "format", "clear us", "8x8 ns", "scroll us",
+           "pixels us", "line us", "copy64 us", "blend64 us");
 
     for (size_t i = 0; i < countof(formats); i++) {
         const gfx_format f = formats[i];
@@ -169,32 +169,40 @@ static void gfx_bench(uint w, uint h) {
         }
         const uint line = (uint)((current_time_hires() - t) / lines);
 
-        // a 64x64 sprite of the same format; mono1 and the 8 bit colour formats have no blend
-        uint blit = 0;
-        bool have_blit = (f == GFX_FORMAT_ARGB_8888 || f == GFX_FORMAT_RGB_x888 ||
-                          f == GFX_FORMAT_RGB_565 || f == GFX_FORMAT_MONO);
-        gfx_surface *sprite = have_blit ? gfx_create_surface(NULL, 64, 64, 64, f) : NULL;
-        if (sprite && sprite->ptr) {
-            memset(sprite->ptr, 0x80, sprite->len);
-            const uint blits = 100;
+        // a 64x64 surface of the same format copied on, and a half transparent ARGB one
+        // blended on
+        const uint blits = 100;
+        uint copy = 0, blend = 0;
+        gfx_surface *sprite = gfx_create_surface(NULL, 64, 64, (f == GFX_FORMAT_MONO_1) ? 8 : 64, f);
+        gfx_surface *argb = gfx_create_surface(NULL, 64, 64, 64, GFX_FORMAT_ARGB_8888);
+        if (sprite && argb) {
+            memset(sprite->ptr, 0x5a, sprite->len);
+            memset(argb->ptr, 0x80, argb->len);
             t = current_time_hires();
             for (uint n = 0; n < blits; n++) {
                 gfx_surface_blend(s, sprite, (n * 37) % (w - 64), (n * 23) % (h - 64));
             }
-            blit = (uint)((current_time_hires() - t) / blits);
-        } else {
-            have_blit = false;
+            copy = (uint)((current_time_hires() - t) / blits);
+            t = current_time_hires();
+            for (uint n = 0; n < blits; n++) {
+                gfx_surface_blend(s, argb, (n * 37) % (w - 64), (n * 23) % (h - 64));
+            }
+            blend = (uint)((current_time_hires() - t) / blits);
         }
         if (sprite) {
             gfx_surface_destroy(sprite);
         }
+        if (argb) {
+            gfx_surface_destroy(argb);
+        }
 
+        // an ARGB 8888 source always blends, so it has no copy
         printf("%-9s %9u %9u %9u %9u %9u ", bench_format_name(f), clear, fill8, scroll, putpixel,
                line);
-        if (have_blit) {
-            printf("%9u\n", blit);
+        if (f == GFX_FORMAT_ARGB_8888) {
+            printf("%9s %9u\n", "-", blend);
         } else {
-            printf("%9s\n", "-");
+            printf("%9u %9u\n", copy, blend);
         }
 
         gfx_surface_destroy(s);
