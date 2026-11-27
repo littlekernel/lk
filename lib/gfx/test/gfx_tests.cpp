@@ -226,11 +226,10 @@ void model_putpixel(test_surface &t, uint x, uint y, uint32_t color) {
     }
 }
 
-// a colour that means the same thing in every format, for the formats whose putpixel
-// and fillrect disagree on what an arbitrary colour stores
 uint32_t random_color(gfx_format f) {
-    if (f == GFX_FORMAT_MONO_1) {
-        return (rng() & 1) ? 0xffffffff : 0;
+    // mostly opaque black or white on mono1, where nearly every random colour is a 1
+    if (f == GFX_FORMAT_MONO_1 && rng_below(4) != 0) {
+        return (rng() & 1) ? 0xffffffff : 0xff000000;
     }
     return rng();
 }

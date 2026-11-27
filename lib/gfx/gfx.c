@@ -324,7 +324,7 @@ static void putpixel1(gfx_surface *surface, uint x, uint y, uint color) {
     uint8_t *dest = surface->ptr + y * surface->stride + (x >> 3);
     uint8_t mask = mono1_bitmask(x);
 
-    if (color) {
+    if (surface->translate_color(color)) {
         *dest |= mask;
     } else {
         *dest &= ~mask;
