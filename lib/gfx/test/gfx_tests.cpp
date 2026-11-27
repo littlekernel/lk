@@ -468,6 +468,72 @@ bool clipping_huge_sizes() {
     END_TEST;
 }
 
+// Bresenham from the midpoint, both endpoints drawn; a line with an endpoint off the
+// surface draws nothing
+void model_line(test_surface &t, uint x1, uint y1, uint x2, uint y2, uint32_t color) {
+    if (x1 >= t.width || x2 >= t.width || y1 >= t.height || y2 >= t.height) {
+        return;
+    }
+    const uint32_t v = model_convert(t.format, color);
+    const int dx = (int)x2 - (int)x1, dy = (int)y2 - (int)y1;
+    const int sx = (dx > 0) - (dx < 0), sy = (dy > 0) - (dy < 0);
+    const int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
+    int px = (int)x1, py = (int)y1;
+    t.mset((uint)px, (uint)py, v);
+    if (ax >= ay) {
+        int err = ax / 2;
+        for (int i = 0; i < ax; i++) {
+            err += ay;
+            if (err >= ax) {
+                err -= ax;
+                py += sy;
+            }
+            px += sx;
+            t.mset((uint)px, (uint)py, v);
+        }
+    } else {
+        int err = ay / 2;
+        for (int i = 0; i < ay; i++) {
+            err += ax;
+            if (err >= ay) {
+                err -= ay;
+                px += sx;
+            }
+            py += sy;
+            t.mset((uint)px, (uint)py, v);
+        }
+    }
+}
+
+bool line_matches_model() {
+    BEGIN_TEST;
+
+    rng_seed(10);
+    for (auto f : kFormats) {
+        test_surface t{};
+        ASSERT_TRUE(t.init(f, 33, 21), "surface");
+        // every octant from the middle, then random ones (some off the surface)
+        static const int ends[][2] = {{30, 12}, {30, 2},  {20, 0},  {3, 0},   {0, 7},
+                                      {0, 20},  {12, 20}, {29, 20}, {16, 10}, {16, 0}};
+        for (auto &e : ends) {
+            const uint32_t c = random_color(f);
+            gfx_line(t.s, 16, 10, (uint)e[0], (uint)e[1], c);
+            model_line(t, 16, 10, (uint)e[0], (uint)e[1], c);
+        }
+        for (int n = 0; n < 40; n++) {
+            const uint x1 = random_coord(t.width), y1 = random_coord(t.height);
+            const uint x2 = random_coord(t.width), y2 = random_coord(t.height);
+            const uint32_t c = random_color(f);
+            gfx_line(t.s, x1, y1, x2, y2, c);
+            model_line(t, x1, y1, x2, y2, c);
+        }
+        EXPECT_TRUE(t.matches("line"));
+        t.destroy();
+    }
+
+    END_TEST;
+}
+
 void model_blit(test_surface &dst, const test_surface &src, uint dx, uint dy) {
     if (dx >= dst.width || dy >= dst.height) {
         return;
@@ -515,6 +581,7 @@ RUN_TEST(copyrect_matches_model)
 RUN_TEST(copyrect_every_direction)
 RUN_TEST(copyrect_mono1_aligned)
 RUN_TEST(clipping_huge_sizes)
+RUN_TEST(line_matches_model)
 RUN_TEST(blend_copies_opaque_formats)
 END_TEST_CASE(gfx_tests)
 

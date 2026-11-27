@@ -502,6 +502,8 @@ void gfx_line(gfx_surface *surface, uint x1, uint y1, uint x2, uint y2, uint col
     uint px = x1;
     uint py = y1;
 
+    surface->putpixel(surface, px, py, color);
+
     if (dxabs >= dyabs) {
         // mostly horizontal line.
         for (uint i = 0; i < dxabs; i++) {
