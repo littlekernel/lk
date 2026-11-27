@@ -529,46 +529,34 @@ void gfx_line(gfx_surface *surface, uint x1, uint y1, uint x2, uint y2, uint col
     }
 }
 
-static uint32_t alpha32_add_ignore_destalpha(uint32_t dest, uint32_t src) {
-    uint32_t cdest[3];
-    uint32_t csrc[3];
+// v / 255 rounded to nearest, exact for v in [0, 255 * 255]
+static inline uint32_t div255_round(uint32_t v) {
+    v += 128;
+    return (v + (v >> 8)) >> 8;
+}
 
-    uint32_t srca;
-    uint32_t srcainv;
-
-    srca = (src >> 24) & 0xff;
-    if (srca == 0) {
+// source over destination, non premultiplied. The colour treats the destination as
+// opaque; the alpha composes, so an opaque destination stays opaque.
+static uint32_t alpha32_over(uint32_t dest, uint32_t src) {
+    const uint32_t a = src >> 24;
+    if (a == 0) {
         return dest;
-    } else if (srca == 255) {
+    } else if (a == 255) {
         return src;
     }
-    srca++;
-    srcainv = (255 - srca);
+    const uint32_t ainv = 255 - a;
 
-    cdest[0] = (dest >> 16) & 0xff;
-    cdest[1] = (dest >> 8) & 0xff;
-    cdest[2] = (dest >> 0) & 0xff;
-
-    csrc[0] = (src >> 16) & 0xff;
-    csrc[1] = (src >> 8) & 0xff;
-    csrc[2] = (src >> 0) & 0xff;
-
-    //    if (srca > 0)
-    //        printf("s %d %d %d d %d %d %d a %d ai %d\n", csrc[0], csrc[1], csrc[2], cdest[0], cdest[1], cdest[2], srca, srcainv);
-
-    uint32_t cres[3];
-
-    cres[0] = ((csrc[0] * srca) / 256) + ((cdest[0] * srcainv) / 256);
-    cres[1] = ((csrc[1] * srca) / 256) + ((cdest[1] * srcainv) / 256);
-    cres[2] = ((csrc[2] * srca) / 256) + ((cdest[2] * srcainv) / 256);
-
-    return (srca << 24) | (cres[0] << 16) | (cres[1] << 8) | (cres[2]);
+    uint32_t out = 0;
+    for (uint shift = 0; shift < 24; shift += 8) {
+        const uint32_t sc = (src >> shift) & 0xff;
+        const uint32_t dc = (dest >> shift) & 0xff;
+        out |= div255_round(sc * a + dc * ainv) << shift;
+    }
+    return out | (a + div255_round((dest >> 24) * ainv)) << 24;
 }
 
 /**
- * @brief  Copy pixels from source to dest.
- *
- * Currently does not support alpha channel.
+ * @brief  Copy pixels from source to dest; ARGB 8888 onto ARGB 8888 blends by source alpha.
  */
 void gfx_surface_blend(struct gfx_surface *target, struct gfx_surface *source, uint destx, uint desty) {
     DEBUG_ASSERT(target->format == source->format);
@@ -624,8 +612,7 @@ void gfx_surface_blend(struct gfx_surface *target, struct gfx_surface *source, u
         uint i, j;
         for (i = 0; i < height; i++) {
             for (j = 0; j < width; j++) {
-                // XXX ignores destination alpha
-                *dest = alpha32_add_ignore_destalpha(*dest, *src);
+                *dest = alpha32_over(*dest, *src);
                 dest++;
                 src++;
             }

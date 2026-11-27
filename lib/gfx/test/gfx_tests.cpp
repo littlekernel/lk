@@ -572,6 +572,55 @@ bool blend_copies_opaque_formats() {
     END_TEST;
 }
 
+// source over destination, non premultiplied, rounded to nearest; the colour treats the
+// destination as opaque, the alpha composes
+uint32_t model_over(uint32_t d, uint32_t src) {
+    const uint32_t a = src >> 24;
+    uint32_t out = 0;
+    for (int shift = 0; shift < 24; shift += 8) {
+        const uint32_t sc = (src >> shift) & 0xff, dc = (d >> shift) & 0xff;
+        out |= ((sc * a + dc * (255 - a) + 127) / 255) << shift;
+    }
+    const uint32_t da = d >> 24;
+    return out | (a + (da * (255 - a) + 127) / 255) << 24;
+}
+
+bool blend_argb_alpha() {
+    BEGIN_TEST;
+
+    rng_seed(11);
+    test_surface dst{}, src{};
+    ASSERT_TRUE(dst.init(GFX_FORMAT_ARGB_8888, 24, 16), "dst");
+    ASSERT_TRUE(src.init(GFX_FORMAT_ARGB_8888, 9, 6), "src");
+    // the noise already covers mid alphas; make sure of the two ends
+    src.set(src.mem + kGuard, 0, 0, 0x00123456);
+    src.set(src.mem + kGuard, 1, 0, 0xff654321);
+    memcpy(src.model, src.mem, src.len + 2 * kGuard);
+    for (int n = 0; n < 10; n++) {
+        const uint dx = random_coord(dst.width), dy = random_coord(dst.height);
+        gfx_surface_blend(dst.s, src.s, dx, dy);
+        if (dx < dst.width && dy < dst.height) {
+            const uint w = (uint)min64(src.width, dst.width - dx);
+            const uint h = (uint)min64(src.height, dst.height - dy);
+            for (uint j = 0; j < h; j++) {
+                for (uint i = 0; i < w; i++) {
+                    const uint32_t s = src.get(src.mem + kGuard, i, j);
+                    dst.mset(dx + i, dy + j, model_over(dst.mget(dx + i, dy + j), s));
+                }
+            }
+        }
+        if (!dst.matches("argb blend")) {
+            unittest_printf("blend at %u,%u\n", dx, dy);
+            all_ok = false;
+            break;
+        }
+    }
+    dst.destroy();
+    src.destroy();
+
+    END_TEST;
+}
+
 BEGIN_TEST_CASE(gfx_tests)
 RUN_TEST(fillrect_matches_model)
 RUN_TEST(fillrect_mono1_aligned)
@@ -583,6 +632,7 @@ RUN_TEST(copyrect_mono1_aligned)
 RUN_TEST(clipping_huge_sizes)
 RUN_TEST(line_matches_model)
 RUN_TEST(blend_copies_opaque_formats)
+RUN_TEST(blend_argb_alpha)
 END_TEST_CASE(gfx_tests)
 
 } // namespace
