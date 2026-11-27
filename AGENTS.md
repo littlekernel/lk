@@ -648,6 +648,10 @@ moved any text the table names, so a link order or relaxation surprise is loud.
   portable C in `lib/libc/string`, compiled into the app under `generic_` names so the baseline
   survives an architecture replacing them. Another implementation is one line in its `ops` table.
   Correctness of the linked routines is `ut libc_string_tests` (`lib/libc/test`).
+- `gfx bench [w h]` (`lib/gfx`, in any build with a display or not) times the drawing primitives
+  on offscreen surfaces of every format. Its clear, scroll and copy columns are mostly
+  `memset`/`memmove`, so it also shows string routine changes in a real workload. Correctness is
+  `ut gfx_tests`.
 - `lib/unittest` contains a unit test framework that other libraries can use to define tests.
   - Tests are auto-discovered and run with `ut all` on the command line shell, or automatically
     at boot time via the `lk.autorun` kernel command line variable (see above).

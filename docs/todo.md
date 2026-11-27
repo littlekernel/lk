@@ -142,6 +142,10 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 - Graphics layer: rethink lib/gfx, lib/gfxconsole and dev/display.h together
     - pc's fb_console is its own 32bpp path beside them; lib/gfx has no indexed (palette) format
     - display.h has no mode setting, no palette and no banked/shadowed framebuffer story
+- lib/gfx follow-ups
+    - select formats per target: every format's code is built in (about 13KB of text on arm64)
+    - unaligned mono1 copyrect goes a pixel at a time
+    - mono1 putpixel is 3-18% slower than before under KVM (it now converts the colour)
 - lib/bio
     - 64bit block numbers (bnum_t is 32-bit, 2TiB cap)
     - flush and discard hooks (virtio-block already defines the feature bits)
@@ -222,6 +226,7 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 
 ## Recently landed
 
+- ~~lib/gfx in C++ behind its C API: per-format ops tables from templates, unit tests, `gfx bench`, copyrect/clip/line/blend fixes, ARGB blend onto any format, gfx_draw_mono_bitmap(); lib/font draws a glyph in one call and gfxconsole flushes once per print~~
 - ~~VGA 256 colour modes and a Tseng ET4000 driver for CPU=legacy (`vga` command, lib/gfx framebuffer, clock measurement); run on a real ET4000~~
 - ~~Legacy PC (386/486, CPU=legacy): 386 cpu fixes, x87 with IRQ13, pic/kbd/cmos/serial fixes, ISA probe report, IDE with CHS, ISA DMA, read only floppy; x86-legacy boot test; run on a real 386 (docs/legacy_pc.md)~~
 - ~~pc panic shell also on the screen and PS/2 keyboard~~
