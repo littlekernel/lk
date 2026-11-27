@@ -7,7 +7,7 @@
  */
 
 // The gfx console command: test patterns, a Mandelbrot set and a benchmark. Built with
-// floating point for the Mandelbrot set; the drawing code in gfx.c is not.
+// floating point for the Mandelbrot set; the drawing code in gfx.cpp is not.
 
 #include <dev/display.h>
 #include <lib/gfx.h>
@@ -140,7 +140,7 @@ static void gfx_bench(uint w, uint h) {
         }
         const uint clear = (uint)((current_time_hires() - t) / reps);
 
-        const uint small = 1000;
+        const uint small = 10000;
         t = current_time_hires();
         for (uint n = 0; n < small; n++) {
             gfx_fillrect(s, (n * 37) % (w - 8), (n * 23) % (h - 8), 8, 8, 0xff00ff00 + n);

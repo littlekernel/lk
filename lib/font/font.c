@@ -31,11 +31,8 @@ void font_draw_char(gfx_surface *surface, unsigned char c, int x, int y, uint32_
     uint i, j;
     uint line;
 
-    // 1bpp batched per-byte, for performance boost
-    if (surface->format == GFX_FORMAT_MONO_1 && surface->spanmono1) {
-        uint32_t c1 = surface->translate_color ? surface->translate_color(color) : color;
-        gfx_span_op op = (c1 != 0) ? GFX_SPAN_SET : GFX_SPAN_CLR;
-
+    // 1bpp: each run of set bits is one span fill
+    if (surface->format == GFX_FORMAT_MONO_1) {
         for (i = 0; i < FONT_Y; i++) {
             line = FONT[(c * FONT_Y) + i];
 
@@ -52,7 +49,7 @@ void font_draw_char(gfx_surface *surface, unsigned char c, int x, int y, uint32_
                     j++;
                 } while (j < FONT_X && (line & 0x1));
 
-                surface->spanmono1(surface, (x + start), (y + i), (j - start), op);
+                gfx_fillrect(surface, (x + start), (y + i), (j - start), 1, color);
             }
         }
 
