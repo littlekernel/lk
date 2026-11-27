@@ -45,8 +45,14 @@ struct text_line {
  */
 void text_draw(int x, int y, const char *string) {
     struct text_line *line = malloc(sizeof(struct text_line));
+    if (!line)
+        return;
 
     line->str = strdup(string);
+    if (!line->str) {
+        free(line);
+        return;
+    }
     line->x = x;
     line->y = y;
 
@@ -65,6 +71,8 @@ void text_update(void) {
 
     /* get the display's surface */
     gfx_surface *surface = gfx_create_surface_from_display(&fb);
+    if (!surface)
+        return;
 
     struct text_line *line;
     list_for_every_entry(&text_list, line, struct text_line, node) {

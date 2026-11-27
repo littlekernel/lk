@@ -163,6 +163,9 @@ void gfxconsole_start_on_display(void) {
     }
 
     gfx_surface *s = gfx_create_surface_from_display(&fb);
+    if (!s) {
+        return;
+    }
     gfxconsole_start(s);
     started = true;
 }

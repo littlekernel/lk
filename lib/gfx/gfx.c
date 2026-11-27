@@ -713,6 +713,9 @@ gfx_surface *gfx_create_surface(void *ptr, uint width, uint height, uint stride,
     DEBUG_ASSERT(format < GFX_FORMAT_MAX);
 
     gfx_surface *surface = malloc(sizeof(gfx_surface));
+    if (!surface) {
+        return NULL;
+    }
 
     surface->free_on_destroy = false;
     surface->format = format;
@@ -783,7 +786,10 @@ gfx_surface *gfx_create_surface(void *ptr, uint width, uint height, uint stride,
     if (ptr == NULL) {
         // allocate a buffer
         ptr = malloc(surface->len);
-        DEBUG_ASSERT(ptr);
+        if (!ptr) {
+            free(surface);
+            return NULL;
+        }
         surface->free_on_destroy = true;
     }
     surface->ptr = ptr;
@@ -828,6 +834,9 @@ gfx_surface *gfx_create_surface_from_display(struct display_framebuffer *fb) {
     }
 
     surface = gfx_create_surface(fb->image.pixels, fb->image.width, fb->image.height, fb->image.stride, format);
+    if (!surface) {
+        return NULL;
+    }
 
     surface->flush = fb->flush;
 
@@ -857,6 +866,9 @@ void gfx_draw_pattern(void) {
     }
 
     gfx_surface *surface = gfx_create_surface_from_display(&fb);
+    if (!surface) {
+        return;
+    }
 
     uint x, y;
     for (y = 0; y < surface->height; y++) {
@@ -886,6 +898,9 @@ void gfx_draw_pattern_white(void) {
     }
 
     gfx_surface *surface = gfx_create_surface_from_display(&fb);
+    if (!surface) {
+        return;
+    }
 
     uint x, y;
     for (y = 0; y < surface->height; y++) {
@@ -1128,6 +1143,10 @@ usage:
     }
 
     gfx_surface *surface = gfx_create_surface_from_display(&fb);
+    if (!surface) {
+        printf("can't make a surface for the display\n");
+        return -1;
+    }
 
     if (!strcmp(argv[1].str, "display_info")) {
         printf("display:\n");
@@ -1139,6 +1158,10 @@ usage:
     } else if (!strcmp(argv[1].str, "test_pattern")) {
         gfx_draw_pattern();
     } else if (!strcmp(argv[1].str, "fill")) {
+        if (argc < 5) {
+            gfx_surface_destroy(surface);
+            goto usage;
+        }
         uint x, y;
 
         for (y = 0; y < surface->height; y++) {
