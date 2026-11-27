@@ -21,6 +21,8 @@ else
 MODULE_DEPS += dev/block/floppy
 MODULE_DEPS += dev/block/ide
 MODULE_DEPS += lib/gfx
+# vga_gfx.c hands out RGB 3:3:2
+GFX_FORMATS += RGB_332
 endif
 
 MODULE_SRCS += \

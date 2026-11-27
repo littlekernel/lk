@@ -38,6 +38,10 @@
 //
 //     gfx_draw_mono_bitmap(s, x, y, 8, 16, &font[c * 16], 1, fg, bg, false);
 //
+// Display drivers name the format they hand out in their rules.mk (GFX_FORMATS += RGB_565);
+// only the named formats are built, every one if no module names any, and with just one the
+// calls skip the per-format dispatch entirely.
+//
 // The drawing calls don't allocate, take a lock or use floating point, so they are safe from a
 // print callback with interrupts off. The surface is not locked: serialize drawing on a shared
 // surface yourself.
@@ -107,6 +111,10 @@ void gfx_draw_mono_bitmap(gfx_surface *surface, int x, int y, uint width, uint h
 
 // fill the entire surface with a color and flush it
 void gfx_clear(gfx_surface *surface, uint color);
+
+// whether this build has the code for a format: only those named in GFX_FORMATS are built
+// (lib/gfx/late.mk), all of them if no module names any
+bool gfx_format_supported(gfx_format format);
 
 // the value an ARGB 8888 colour is stored as in this surface's format
 uint32_t gfx_translate_color(const gfx_surface *surface, uint32_t color);

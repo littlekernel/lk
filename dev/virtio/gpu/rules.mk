@@ -9,4 +9,7 @@ MODULE_DEPS += \
 	lib/gfx \
 	lib/libcpp
 
+# the framebuffer it hands out
+GFX_FORMATS += RGB_x888
+
 include make/module.mk

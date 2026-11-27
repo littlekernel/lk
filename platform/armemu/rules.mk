@@ -26,6 +26,9 @@ GLOBAL_DEFINES += \
 MODULE_DEPS += \
 	lib/gfx
 
+# display.c hands out xRGB 8888
+GFX_FORMATS += RGB_x888
+
 MEMBASE := 0x0
 MEMSIZE := 0x400000	# 4MB
 

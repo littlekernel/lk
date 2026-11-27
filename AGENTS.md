@@ -657,6 +657,11 @@ moved any text the table names, so a link order or relaxation surprise is loud.
   on offscreen surfaces of every format. Its clear, scroll and copy columns are mostly
   `memset`/`memmove`, so it also shows string routine changes in a real workload. Correctness is
   `ut gfx_tests`.
+- `lib/gfx` builds only the pixel formats named in `GFX_FORMATS`, which display drivers add to
+  in their `rules.mk` (`GFX_FORMATS += RGB_565`); with none named, or `ALL`, it builds every
+  one. `lib/gfx/test` adds `ALL`, so a `-test` project builds and tests every format, while a
+  build without tests (`WITH_TESTS=false`) keeps only its drivers' formats, and with a single
+  one the calls skip the per-format dispatch. `gfx bench` prints "not built" for the rest.
 - `lib/unittest` contains a unit test framework that other libraries can use to define tests.
   - Tests are auto-discovered and run with `ut all` on the command line shell, or automatically
     at boot time via the `lk.autorun` kernel command line variable (see above).

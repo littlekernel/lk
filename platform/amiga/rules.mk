@@ -16,6 +16,9 @@ MODULE_DEPS += \
 		app/tests \
 
 # Your platform-specific source files
+# display.c hands out a 1bpp framebuffer
+GFX_FORMATS += MONO_1
+
 MODULE_SRCS += $(LOCAL_DIR)/display.c
 MODULE_SRCS += $(LOCAL_DIR)/platform.c
 MODULE_SRCS += $(LOCAL_DIR)/serial.c

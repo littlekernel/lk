@@ -120,6 +120,10 @@ static void gfx_bench(uint w, uint h) {
 
     for (size_t i = 0; i < countof(formats); i++) {
         const gfx_format f = formats[i];
+        if (!gfx_format_supported(f)) {
+            printf("%-9s not built (GFX_FORMATS)\n", bench_format_name(f));
+            continue;
+        }
         const uint stride = (f == GFX_FORMAT_MONO_1) ? (w + 7) / 8 : w;
         gfx_surface *s = gfx_create_surface(NULL, w, h, stride, f);
         if (!s || !s->ptr) {
@@ -183,22 +187,27 @@ static void gfx_bench(uint w, uint h) {
         // a 64x64 surface of the same format copied on, and a half transparent ARGB one
         // blended on
         const uint blits = 100;
-        uint copy = 0, blend = 0;
+        int copy = -1, blend = -1;
         gfx_surface *sprite = gfx_create_surface(NULL, 64, 64, (f == GFX_FORMAT_MONO_1) ? 8 : 64, f);
-        gfx_surface *argb = gfx_create_surface(NULL, 64, 64, 64, GFX_FORMAT_ARGB_8888);
-        if (sprite && argb) {
+        // ARGB sources need ARGB_8888 in the build
+        gfx_surface *argb = gfx_format_supported(GFX_FORMAT_ARGB_8888)
+                                ? gfx_create_surface(NULL, 64, 64, 64, GFX_FORMAT_ARGB_8888)
+                                : NULL;
+        if (sprite && f != GFX_FORMAT_ARGB_8888) {
             memset(sprite->ptr, 0x5a, sprite->len);
-            memset(argb->ptr, 0x80, argb->len);
             t = current_time_hires();
             for (uint n = 0; n < blits; n++) {
                 gfx_surface_blend(s, sprite, (n * 37) % (w - 64), (n * 23) % (h - 64));
             }
-            copy = (uint)((current_time_hires() - t) / blits);
+            copy = (int)((current_time_hires() - t) / blits);
+        }
+        if (argb) {
+            memset(argb->ptr, 0x80, argb->len);
             t = current_time_hires();
             for (uint n = 0; n < blits; n++) {
                 gfx_surface_blend(s, argb, (n * 37) % (w - 64), (n * 23) % (h - 64));
             }
-            blend = (uint)((current_time_hires() - t) / blits);
+            blend = (int)((current_time_hires() - t) / blits);
         }
         if (sprite) {
             gfx_surface_destroy(sprite);
@@ -207,13 +216,18 @@ static void gfx_bench(uint w, uint h) {
             gfx_surface_destroy(argb);
         }
 
-        // an ARGB 8888 source always blends, so it has no copy
+        // an ARGB 8888 source always blends, so it has no copy; "-" for what wasn't run
         printf("%-9s %9u %9u %9u %9u %9u %9u ", bench_format_name(f), clear, fill8, scroll,
                putpixel, line, glyph_ns);
-        if (f == GFX_FORMAT_ARGB_8888) {
-            printf("%9s %9u\n", "-", blend);
+        if (copy >= 0) {
+            printf("%9d ", copy);
         } else {
-            printf("%9u %9u\n", copy, blend);
+            printf("%9s ", "-");
+        }
+        if (blend >= 0) {
+            printf("%9d\n", blend);
+        } else {
+            printf("%9s\n", "-");
         }
 
         gfx_surface_destroy(s);

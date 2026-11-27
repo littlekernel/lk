@@ -598,22 +598,84 @@ constexpr gfx_ops make_ops(uint pixelsize) {
     };
 }
 
-const gfx_ops ops_rgb565 = make_ops<fmt_rgb565>(2);
-const gfx_ops ops_rgb332 = make_ops<fmt_rgb332>(1);
-const gfx_ops ops_rgb2220 = make_ops<fmt_rgb2220>(1);
-const gfx_ops ops_argb8888 = make_ops<fmt_argb8888>(4);
-const gfx_ops ops_mono8 = make_ops<fmt_mono8>(1);
-const gfx_ops ops_mono1 = make_ops<fmt_mono1>(1);
+// Only the formats named in GFX_FORMATS (lib/gfx/late.mk) are built. ARGB 8888 and xRGB 8888
+// share a table, so naming either gives both (ARGB sources blend onto an xRGB display).
+#if GFX_FORMAT_ENABLE_ARGB_8888 || GFX_FORMAT_ENABLE_RGB_X888
+#define GFX_TABLE_ARGB8888 1
+#endif
 
+#if GFX_FORMAT_ENABLE_RGB_565
+constexpr gfx_ops ops_rgb565 = make_ops<fmt_rgb565>(2);
+#endif
+#if GFX_FORMAT_ENABLE_RGB_332
+constexpr gfx_ops ops_rgb332 = make_ops<fmt_rgb332>(1);
+#endif
+#if GFX_FORMAT_ENABLE_RGB_2220
+constexpr gfx_ops ops_rgb2220 = make_ops<fmt_rgb2220>(1);
+#endif
+#if GFX_TABLE_ARGB8888
+constexpr gfx_ops ops_argb8888 = make_ops<fmt_argb8888>(4);
+#endif
+#if GFX_FORMAT_ENABLE_MONO
+constexpr gfx_ops ops_mono8 = make_ops<fmt_mono8>(1);
+#endif
+#if GFX_FORMAT_ENABLE_MONO_1
+constexpr gfx_ops ops_mono1 = make_ops<fmt_mono1>(1);
+#endif
+
+// With a single table built, every surface uses it: the entry points call it directly rather
+// than through the surface, so the calls can be inlined.
+#if GFX_FORMAT_ENABLE_RGB_565 + GFX_FORMAT_ENABLE_RGB_332 + GFX_FORMAT_ENABLE_RGB_2220 + \
+        GFX_TABLE_ARGB8888 + GFX_FORMAT_ENABLE_MONO + GFX_FORMAT_ENABLE_MONO_1 == 1
+#if GFX_FORMAT_ENABLE_RGB_565
+constexpr const gfx_ops *kOnlyOps = &ops_rgb565;
+#elif GFX_FORMAT_ENABLE_RGB_332
+constexpr const gfx_ops *kOnlyOps = &ops_rgb332;
+#elif GFX_FORMAT_ENABLE_RGB_2220
+constexpr const gfx_ops *kOnlyOps = &ops_rgb2220;
+#elif GFX_TABLE_ARGB8888
+constexpr const gfx_ops *kOnlyOps = &ops_argb8888;
+#elif GFX_FORMAT_ENABLE_MONO
+constexpr const gfx_ops *kOnlyOps = &ops_mono8;
+#else
+constexpr const gfx_ops *kOnlyOps = &ops_mono1;
+#endif
+constexpr bool kSingleTable = true;
+#else
+constexpr const gfx_ops *kOnlyOps = nullptr;
+constexpr bool kSingleTable = false;
+#endif
+
+inline const gfx_ops *ops_of(const gfx_surface *s) {
+    if constexpr (kSingleTable) {
+        return kOnlyOps;
+    } else {
+        return s->ops;
+    }
+}
+
+// the table for a format, or null if it isn't built
 const gfx_ops *ops_for(gfx_format format) {
     switch (format) {
+#if GFX_FORMAT_ENABLE_RGB_565
         case GFX_FORMAT_RGB_565: return &ops_rgb565;
+#endif
+#if GFX_FORMAT_ENABLE_RGB_332
         case GFX_FORMAT_RGB_332: return &ops_rgb332;
+#endif
+#if GFX_FORMAT_ENABLE_RGB_2220
         case GFX_FORMAT_RGB_2220: return &ops_rgb2220;
+#endif
+#if GFX_TABLE_ARGB8888
         case GFX_FORMAT_ARGB_8888:
         case GFX_FORMAT_RGB_x888: return &ops_argb8888;
+#endif
+#if GFX_FORMAT_ENABLE_MONO
         case GFX_FORMAT_MONO: return &ops_mono8;
+#endif
+#if GFX_FORMAT_ENABLE_MONO_1
         case GFX_FORMAT_MONO_1: return &ops_mono1;
+#endif
         default: return nullptr;
     }
 }
@@ -638,7 +700,7 @@ void gfx_copyrect(gfx_surface *surface, uint x, uint y, uint width, uint height,
     width = MIN(width, MIN(surface->width - x, surface->width - x2));
     height = MIN(height, MIN(surface->height - y, surface->height - y2));
 
-    surface->ops->copyrect(surface, x, y, width, height, x2, y2);
+    ops_of(surface)->copyrect(surface, x, y, width, height, x2, y2);
 }
 
 /**
@@ -656,7 +718,7 @@ void gfx_fillrect(gfx_surface *surface, uint x, uint y, uint width, uint height,
     width = MIN(width, surface->width - x);
     height = MIN(height, surface->height - y);
 
-    surface->ops->fillrect(surface, x, y, width, height, surface->ops->translate_color(color));
+    ops_of(surface)->fillrect(surface, x, y, width, height, ops_of(surface)->translate_color(color));
 }
 
 /**
@@ -667,7 +729,7 @@ void gfx_putpixel(gfx_surface *surface, uint x, uint y, uint color) {
         return;
     }
 
-    surface->ops->putpixel(surface, x, y, color);
+    ops_of(surface)->putpixel(surface, x, y, color);
 }
 
 void gfx_line(gfx_surface *surface, uint x1, uint y1, uint x2, uint y2, uint color) {
@@ -678,7 +740,7 @@ void gfx_line(gfx_surface *surface, uint x1, uint y1, uint x2, uint y2, uint col
         return;
     }
 
-    surface->ops->line(surface, x1, y1, x2, y2, surface->ops->translate_color(color));
+    ops_of(surface)->line(surface, x1, y1, x2, y2, ops_of(surface)->translate_color(color));
 }
 
 void gfx_draw_mono_bitmap(gfx_surface *surface, int x, int y, uint width, uint height,
@@ -708,7 +770,7 @@ void gfx_draw_mono_bitmap(gfx_surface *surface, int x, int y, uint width, uint h
     width = MIN(width, surface->width - (uint)x);
     height = MIN(height, surface->height - (uint)y);
 
-    const gfx_ops *ops = surface->ops;
+    const gfx_ops *ops = ops_of(surface);
     ops->mono_bitmap(surface, (uint)x, (uint)y, width, height, bits, bits_stride, skip,
                      ops->translate_color(fg), transparent ? 0 : ops->translate_color(bg),
                      transparent);
@@ -719,8 +781,12 @@ void gfx_clear(gfx_surface *surface, uint color) {
     gfx_flush(surface);
 }
 
+bool gfx_format_supported(gfx_format format) {
+    return ops_for(format) != nullptr;
+}
+
 uint32_t gfx_translate_color(const gfx_surface *surface, uint32_t color) {
-    return surface->ops->translate_color(color);
+    return ops_of(surface)->translate_color(color);
 }
 
 /**
@@ -746,9 +812,9 @@ void gfx_surface_blend(struct gfx_surface *target, struct gfx_surface *source, u
     const uint height = MIN(source->height, target->height - desty);
 
     if (blend) {
-        target->ops->blend_argb(target, source, destx, desty, width, height);
+        ops_of(target)->blend_argb(target, source, destx, desty, width, height);
     } else {
-        target->ops->blit(target, source, destx, desty, width, height);
+        ops_of(target)->blit(target, source, destx, desty, width, height);
     }
 }
 
@@ -800,10 +866,11 @@ gfx_surface *gfx_create_surface(void *ptr, uint width, uint height, uint stride,
         DEBUG_ASSERT(stride >= width);
     }
 
+    DEBUG_ASSERT(format > GFX_FORMAT_NONE && format < GFX_FORMAT_MAX);
     const gfx_ops *ops = ops_for(format);
     if (!ops) {
-        dprintf(INFO, "invalid graphics format %d\n", format);
-        DEBUG_ASSERT(0);
+        dprintf(INFO, "gfx: format %d is not built in; add it to GFX_FORMATS (lib/gfx/late.mk)\n",
+                format);
         return nullptr;
     }
 
