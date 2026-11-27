@@ -58,6 +58,11 @@ include make/module.mk
 - Always use `$(LOCAL_DIR)` prefix for source paths
 - Must `include make/module.mk` at end of `rules.mk` to finalize the module definition
 - All MODULE_* variables are cleared after inclusion, preventing leakage between modules
+- A module may also have a `late.mk`, which `engine.mk` includes once every module's
+  `rules.mk` has been parsed. It is for acting on a variable other modules add to, whatever
+  order they were parsed in: `lib/gfx/late.mk` turns the `GFX_FORMATS` that display drivers
+  name into `GFX_FORMAT_ENABLE_*` defines. Anything it adds to `GLOBAL_DEFINES` lands in
+  `config.h` like the rest.
 - Modules are built as separate ELF .o files and linked into the final kernel image
 - Modules that include any `std::` header must declare `MODULE_DEPS += lib/libcpp` (see `dev/bus/pci/rules.mk`)
 - Modules commonly export their include name space that matches the name of the module.
