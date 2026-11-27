@@ -25,47 +25,15 @@
 /**
  * @brief Draw one character from the built-in font
  *
+ * Only the set pixels are drawn. The surface is not flushed; the caller flushes once it
+ * has drawn what it is going to.
+ *
  * @ingroup graphics
  */
 void font_draw_char(gfx_surface *surface, unsigned char c, int x, int y, uint32_t color) {
-    uint i, j;
-    uint line;
-
-    // 1bpp: each run of set bits is one span fill
-    if (surface->format == GFX_FORMAT_MONO_1) {
-        for (i = 0; i < FONT_Y; i++) {
-            line = FONT[(c * FONT_Y) + i];
-
-            for (j = 0; j < FONT_X;) {
-                if ((line & 0x1) == 0) {
-                    line >>= 1;
-                    j++;
-                    continue;
-                }
-
-                uint start = j;
-                do {
-                    line >>= 1;
-                    j++;
-                } while (j < FONT_X && (line & 0x1));
-
-                gfx_fillrect(surface, (x + start), (y + i), (j - start), 1, color);
-            }
-        }
-
-        gfx_flush_rows(surface, y, (y + FONT_Y));
+    // the font has the 7 bit characters
+    if (c >= sizeof(FONT) / FONT_Y) {
         return;
     }
-
-    // Per-pixel default
-    for (i = 0; i < FONT_Y; i++) {
-        line = FONT[(c * FONT_Y) + i];
-        for (j = 0; j < FONT_X; j++) {
-            if (line & 0x1) {
-                gfx_putpixel(surface, (x + j), (y + i), color);
-            }
-            line = line >> 1;
-        }
-    }
-    gfx_flush_rows(surface, y, (y + FONT_Y));
+    gfx_draw_mono_bitmap(surface, x, y, FONT_X, FONT_Y, &FONT[c * FONT_Y], 1, color, 0, true);
 }
