@@ -331,6 +331,118 @@ bool color_conversion() {
     END_TEST;
 }
 
+void model_copyrect(test_surface &t, uint x, uint y, uint w, uint h, uint x2, uint y2) {
+    if (x >= t.width || x2 >= t.width || y >= t.height || y2 >= t.height || !w || !h) {
+        return;
+    }
+    w = (uint)min64(w, min64(t.width - x, t.width - x2));
+    h = (uint)min64(h, min64(t.height - y, t.height - y2));
+
+    // read the whole source first, so overlap doesn't matter
+    uint32_t *tmp = static_cast<uint32_t *>(malloc(sizeof(uint32_t) * w * h));
+    if (!tmp) {
+        return;
+    }
+    for (uint j = 0; j < h; j++) {
+        for (uint i = 0; i < w; i++) {
+            tmp[j * w + i] = t.mget(x + i, y + j);
+        }
+    }
+    for (uint j = 0; j < h; j++) {
+        for (uint i = 0; i < w; i++) {
+            t.mset(x2 + i, y2 + j, tmp[j * w + i]);
+        }
+    }
+    free(tmp);
+}
+
+// a source and destination offset from each other by up to a few pixels each way, so
+// most copies overlap, plus a share of unrelated ones
+void random_copy(const test_surface &t, uint *x, uint *y, uint *w, uint *h, uint *x2, uint *y2) {
+    *x = random_coord(t.width);
+    *y = random_coord(t.height);
+    *w = rng_below(t.width + 4);
+    *h = rng_below(t.height + 4);
+    if (rng_below(4) == 0) {
+        *x2 = random_coord(t.width);
+        *y2 = random_coord(t.height);
+    } else {
+        *x2 = (uint)((int)*x + (int)rng_below(19) - 9);
+        *y2 = (uint)((int)*y + (int)rng_below(7) - 3);
+    }
+}
+
+bool copyrect_matches_model() {
+    BEGIN_TEST;
+
+    rng_seed(6);
+    for (auto f : kFormats) {
+        test_surface t{};
+        ASSERT_TRUE(t.init(f, 41, 17), "surface");
+        for (int n = 0; n < 80; n++) {
+            uint x, y, w, h, x2, y2;
+            random_copy(t, &x, &y, &w, &h, &x2, &y2);
+            gfx_copyrect(t.s, x, y, w, h, x2, y2);
+            model_copyrect(t, x, y, w, h, x2, y2);
+            if (!t.matches("copyrect")) {
+                unittest_printf("copy %u,%u %ux%u to %u,%u\n", x, y, w, h, x2, y2);
+                all_ok = false;
+                break;
+            }
+        }
+        t.destroy();
+    }
+
+    END_TEST;
+}
+
+bool copyrect_every_direction() {
+    BEGIN_TEST;
+
+    // one overlapping copy in each of the eight directions, and in place
+    rng_seed(7);
+    for (auto f : kFormats) {
+        for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                test_surface t{};
+                ASSERT_TRUE(t.init(f, 40, 12), "surface");
+                const uint x = 8, y = 3, x2 = (uint)(8 + dx * 3), y2 = (uint)(3 + dy * 2);
+                gfx_copyrect(t.s, x, y, 24, 7, x2, y2);
+                model_copyrect(t, x, y, 24, 7, x2, y2);
+                if (!t.matches("copyrect direction")) {
+                    unittest_printf("dx %d dy %d\n", dx, dy);
+                    all_ok = false;
+                }
+                t.destroy();
+            }
+        }
+    }
+
+    END_TEST;
+}
+
+bool copyrect_mono1_aligned() {
+    BEGIN_TEST;
+
+    // whole bytes take mono1's memmove path
+    rng_seed(8);
+    for (int n = 0; n < 30; n++) {
+        test_surface t{};
+        ASSERT_TRUE(t.init(GFX_FORMAT_MONO_1, 64, 10), "surface");
+        const uint x = rng_below(8) * 8, x2 = rng_below(8) * 8, w = (1 + rng_below(8)) * 8;
+        const uint y = rng_below(t.height), y2 = rng_below(t.height), h = rng_below(t.height);
+        gfx_copyrect(t.s, x, y, w, h, x2, y2);
+        model_copyrect(t, x, y, w, h, x2, y2);
+        if (!t.matches("aligned copyrect")) {
+            unittest_printf("copy %u,%u %ux%u to %u,%u\n", x, y, w, h, x2, y2);
+            all_ok = false;
+        }
+        t.destroy();
+    }
+
+    END_TEST;
+}
+
 void model_blit(test_surface &dst, const test_surface &src, uint dx, uint dy) {
     if (dx >= dst.width || dy >= dst.height) {
         return;
@@ -374,6 +486,9 @@ RUN_TEST(fillrect_matches_model)
 RUN_TEST(fillrect_mono1_aligned)
 RUN_TEST(putpixel_matches_model)
 RUN_TEST(color_conversion)
+RUN_TEST(copyrect_matches_model)
+RUN_TEST(copyrect_every_direction)
+RUN_TEST(copyrect_mono1_aligned)
 RUN_TEST(blend_copies_opaque_formats)
 END_TEST_CASE(gfx_tests)
 

@@ -331,81 +331,49 @@ static void putpixel1(gfx_surface *surface, uint x, uint y, uint color) {
     }
 }
 
-static void copyrect1(gfx_surface *surface, uint x, uint y, uint width, uint height, uint x2, uint y2) {
-    // Use faster path if we're byte-aligned
-    if (MONO1_BIT_INDEX(x | x2 | width) == 0) {
-        uint byte_x = x >> 3;
-        uint byte_x2 = x2 >> 3;
-        uint bytes = width >> 3;
+// copy whole-byte pixels a row at a time; memmove covers overlap within a row, and the rows
+// go bottom up when moving down so no source row is overwritten before it is read
+static void copyrect_rows(gfx_surface *surface, uint x, uint y, uint width, uint height, uint x2, uint y2) {
+    const size_t ps = surface->pixelsize;
+    const size_t rowbytes = (size_t)surface->stride * ps;
+    uint8_t *base = surface->ptr;
 
-        if (y2 < y) {
-            for (uint i = 0; i < height; i++) {
-                uint8_t *src = surface->ptr + (y + i) * (surface->stride + byte_x);
-                uint8_t *dest = surface->ptr + (y2 + i) * (surface->stride + byte_x2);
-                memmove(dest, src, bytes);
-            }
-        } else if (y2 > y) {
-            for (int i = height - 1; i >= 0; i--) {
-                uint8_t *src = surface->ptr + (y + i) * (surface->stride + byte_x);
-                uint8_t *dest = surface->ptr + (y2 + i) * (surface->stride + byte_x2);
-                memmove(dest, src, bytes);
-            }
-        } else {
-            for (uint i = 0; i < height; i++) {
-                uint8_t *src = surface->ptr + (y + i) * (surface->stride + byte_x);
-                uint8_t *dst = surface->ptr + (y2 + i) * (surface->stride + byte_x2);
-                memmove(dst, src, bytes);
-            }
+    for (uint n = 0; n < height; n++) {
+        const uint i = (y2 > y) ? height - 1 - n : n;
+        memmove(base + (y2 + i) * rowbytes + x2 * ps, base + (y + i) * rowbytes + x * ps, width * ps);
+    }
+}
+
+static void copyrect1(gfx_surface *surface, uint x, uint y, uint width, uint height, uint x2, uint y2) {
+    uint8_t *base = surface->ptr;
+    const uint stride = surface->stride;
+
+    // rows go bottom up when moving down, so no source row is overwritten before it is read
+    const bool rows_up = y2 > y;
+
+    // whole bytes are a memmove per row
+    if (MONO1_BIT_INDEX(x | x2 | width) == 0) {
+        const uint bytes = width >> 3;
+        for (uint n = 0; n < height; n++) {
+            const uint i = rows_up ? height - 1 - n : n;
+            memmove(base + (y2 + i) * stride + (x2 >> 3), base + (y + i) * stride + (x >> 3), bytes);
         }
         return;
     }
 
-    // Fallback for per-pixel
-    const uint8_t *src = surface->ptr + y * surface->stride + (x >> 3);
-    uint8_t *dest = surface->ptr + y2 * surface->stride + (x2 >> 3);
-
-    uint src_bit = (7 - MONO1_BIT_INDEX(x));
-    uint dest_bit = (7 - MONO1_BIT_INDEX(x2));
-
-    if ((dest < src) || (dest == src && dest_bit < src_bit)) {
-        uint i, j;
-        for (i = 0; i < height; i++) {
-            for (j = 0; j < width; j++) {
-                uint src_x = x + j, src_y = y + i;
-                uint dest_x = x2 + j, dest_y = y2 + i;
-
-                const uint8_t *src_ptr = surface->ptr + src_y * surface->stride + (src_x >> 3);
-                uint8_t src_mask = (1 << (7 - MONO1_BIT_INDEX(src_x)));
-                uint pixel = (*src_ptr & src_mask) ? 1 : 0;
-
-                uint8_t *dest_ptr = surface->ptr + dest_y * surface->stride + (dest_x >> 3);
-                uint8_t dest_mask = (1 << (7 - MONO1_BIT_INDEX(dest_x)));
-
-                if (pixel) {
-                    *dest_ptr |= dest_mask;
-                } else {
-                    *dest_ptr &= ~dest_mask;
-                }
-            }
-        }
-    } else {
-        for (int i = height - 1; i >= 0; i--) {
-            for (int j = width - 1; j >= 0; j--) {
-                uint src_x = x + j, src_y = y + i;
-                uint dest_x = x2 + j, dest_y = y2 + i;
-
-                const uint8_t *src_ptr = surface->ptr + src_y * surface->stride + (src_x >> 3);
-                uint8_t src_mask = (1 << (7 - MONO1_BIT_INDEX(src_x)));
-                uint pixel = (*src_ptr & src_mask) ? 1 : 0;
-
-                uint8_t *dest_ptr = surface->ptr + dest_y * surface->stride + (dest_x >> 3);
-                uint8_t dest_mask = (1 << (7 - MONO1_BIT_INDEX(dest_x)));
-
-                if (pixel) {
-                    *dest_ptr |= dest_mask;
-                } else {
-                    *dest_ptr &= ~dest_mask;
-                }
+    // per pixel; within a row only an in-place move to the right has to run right to left
+    const bool cols_left = (y2 == y) && (x2 > x);
+    for (uint n = 0; n < height; n++) {
+        const uint i = rows_up ? height - 1 - n : n;
+        const uint8_t *src_row = base + (y + i) * stride;
+        uint8_t *dest_row = base + (y2 + i) * stride;
+        for (uint m = 0; m < width; m++) {
+            const uint j = cols_left ? width - 1 - m : m;
+            const uint sx = x + j, dx = x2 + j;
+            if (src_row[sx >> 3] & mono1_bitmask(sx)) {
+                dest_row[dx >> 3] |= mono1_bitmask(dx);
+            } else {
+                dest_row[dx >> 3] &= ~mono1_bitmask(dx);
             }
         }
     }
@@ -447,38 +415,7 @@ static void fillrect1(gfx_surface *surface, uint x, uint y, uint width, uint hei
 }
 
 static void copyrect8(gfx_surface *surface, uint x, uint y, uint width, uint height, uint x2, uint y2) {
-    // copy
-    const uint8_t *src = &((const uint8_t *)surface->ptr)[x + y * surface->stride];
-    uint8_t *dest = &((uint8_t *)surface->ptr)[x2 + y2 * surface->stride];
-    uint stride_diff = surface->stride - width;
-
-    if (dest < src) {
-        uint i, j;
-        for (i = 0; i < height; i++) {
-            for (j = 0; j < width; j++) {
-                *dest = *src;
-                dest++;
-                src++;
-            }
-            dest += stride_diff;
-            src += stride_diff;
-        }
-    } else {
-        // copy backwards
-        src += height * surface->stride + width;
-        dest += height * surface->stride + width;
-
-        uint i, j;
-        for (i = 0; i < height; i++) {
-            for (j = 0; j < width; j++) {
-                *dest = *src;
-                dest--;
-                src--;
-            }
-            dest -= stride_diff;
-            src -= stride_diff;
-        }
-    }
+    copyrect_rows(surface, x, y, width, height, x2, y2);
 }
 
 static void fillrect8(gfx_surface *surface, uint x, uint y, uint width, uint height, uint color) {
@@ -498,38 +435,7 @@ static void fillrect8(gfx_surface *surface, uint x, uint y, uint width, uint hei
 }
 
 static void copyrect16(gfx_surface *surface, uint x, uint y, uint width, uint height, uint x2, uint y2) {
-    // copy
-    const uint16_t *src = &((const uint16_t *)surface->ptr)[x + y * surface->stride];
-    uint16_t *dest = &((uint16_t *)surface->ptr)[x2 + y2 * surface->stride];
-    uint stride_diff = surface->stride - width;
-
-    if (dest < src) {
-        uint i, j;
-        for (i = 0; i < height; i++) {
-            for (j = 0; j < width; j++) {
-                *dest = *src;
-                dest++;
-                src++;
-            }
-            dest += stride_diff;
-            src += stride_diff;
-        }
-    } else {
-        // copy backwards
-        src += height * surface->stride + width;
-        dest += height * surface->stride + width;
-
-        uint i, j;
-        for (i = 0; i < height; i++) {
-            for (j = 0; j < width; j++) {
-                *dest = *src;
-                dest--;
-                src--;
-            }
-            dest -= stride_diff;
-            src -= stride_diff;
-        }
-    }
+    copyrect_rows(surface, x, y, width, height, x2, y2);
 }
 
 static void fillrect16(gfx_surface *surface, uint x, uint y, uint width, uint height, uint color) {
@@ -549,38 +455,7 @@ static void fillrect16(gfx_surface *surface, uint x, uint y, uint width, uint he
 }
 
 static void copyrect32(gfx_surface *surface, uint x, uint y, uint width, uint height, uint x2, uint y2) {
-    // copy
-    const uint32_t *src = &((const uint32_t *)surface->ptr)[x + y * surface->stride];
-    uint32_t *dest = &((uint32_t *)surface->ptr)[x2 + y2 * surface->stride];
-    uint stride_diff = surface->stride - width;
-
-    if (dest < src) {
-        uint i, j;
-        for (i = 0; i < height; i++) {
-            for (j = 0; j < width; j++) {
-                *dest = *src;
-                dest++;
-                src++;
-            }
-            dest += stride_diff;
-            src += stride_diff;
-        }
-    } else {
-        // copy backwards
-        src += height * surface->stride + width;
-        dest += height * surface->stride + width;
-
-        uint i, j;
-        for (i = 0; i < height; i++) {
-            for (j = 0; j < width; j++) {
-                *dest = *src;
-                dest--;
-                src--;
-            }
-            dest -= stride_diff;
-            src -= stride_diff;
-        }
-    }
+    copyrect_rows(surface, x, y, width, height, x2, y2);
 }
 
 static void fillrect32(gfx_surface *surface, uint x, uint y, uint width, uint height, uint color) {
