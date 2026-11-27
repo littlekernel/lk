@@ -52,6 +52,10 @@ struct gfx_ops {
     // an ARGB 8888 surface, blended by its alpha
     void (*blend_argb)(gfx_surface *dst, const gfx_surface *src, uint dx, uint dy, uint w,
                        uint h);
+    // a 1bpp bitmap (LSB leftmost) from column skip of each row; clear bits are left alone
+    // when transparent
+    void (*mono_bitmap)(gfx_surface *s, uint x, uint y, uint w, uint h, const uint8_t *bits,
+                        uint bits_stride, uint skip, uint32_t fg, uint32_t bg, bool transparent);
     uint pixelsize;
 };
 
@@ -167,6 +171,23 @@ void bresenham(Cursor c, uint x1, uint y1, uint x2, uint y2) {
     }
 }
 
+// a 1bpp bitmap a pixel at a time through the storage's row
+template <typename S>
+void mono_bitmap_generic(gfx_surface *s, uint x, uint y, uint w, uint h, const uint8_t *bits,
+                 uint bits_stride, uint skip, uint32_t fg, uint32_t bg, bool transparent) {
+    for (uint j = 0; j < h; j++, bits += bits_stride) {
+        const typename S::row dp(s, x, y + j);
+        for (uint i = 0; i < w; i++) {
+            const uint b = skip + i;
+            if ((bits[b >> 3] >> (b & 7)) & 1) {
+                dp.set(i, fg);
+            } else if (!transparent) {
+                dp.set(i, bg);
+            }
+        }
+    }
+}
+
 // pixels of 1, 2 or 4 bytes
 template <typename T>
 struct store_bytes {
@@ -182,6 +203,13 @@ struct store_bytes {
         uint32_t get(uint i) const { return p[i]; }
         void set(uint i, uint32_t v) const { p[i] = (T)v; }
     };
+
+    static void mono_bitmap(gfx_surface *s, uint x, uint y, uint w, uint h, const uint8_t *bits,
+                            uint bits_stride, uint skip, uint32_t fg, uint32_t bg,
+                            bool transparent) {
+        mono_bitmap_generic<store_bytes>(s, x, y, w, h, bits, bits_stride, skip, fg, bg,
+                                         transparent);
+    }
 
     static void blit(gfx_surface *d, const gfx_surface *src, uint dx, uint dy, uint w, uint h) {
         for (uint j = 0; j < h; j++) {
@@ -313,6 +341,42 @@ struct store_mono1 {
             }
             for (uint i = whole; i < w; i++) {
                 set(d, dx + i, dy + j, get(src, i, j));
+            }
+        }
+    }
+
+    static uint8_t reverse8(uint8_t v) {
+        v = (uint8_t)((v & 0xf0) >> 4 | (v & 0x0f) << 4);
+        v = (uint8_t)((v & 0xcc) >> 2 | (v & 0x33) << 2);
+        return (uint8_t)((v & 0xaa) >> 1 | (v & 0x55) << 1);
+    }
+
+    // a destination byte's worth of pixels at a time: their source bits pulled out, moved into
+    // place and written under one mask
+    static void mono_bitmap(gfx_surface *s, uint x, uint y, uint w, uint h, const uint8_t *bits,
+                            uint bits_stride, uint skip, uint32_t fg, uint32_t bg,
+                            bool transparent) {
+        for (uint j = 0; j < h; j++, bits += bits_stride) {
+            uint8_t *p = row_at(s, y + j) + (x >> 3);
+            for (uint i = 0; i < w; p++) {
+                const uint at = (x + i) & 7;          // first pixel's place in this byte
+                const uint n = MIN(8 - at, w - i);    // pixels in this byte
+                const uint b = skip + i;              // first pixel's bit in the bitmap
+                uint v = bits[b >> 3] >> (b & 7);
+                if ((b & 7) + n > 8) {
+                    v |= (uint)bits[(b >> 3) + 1] << (8 - (b & 7));
+                }
+                // pixel k at bit at + k, least significant first
+                uint8_t set = (uint8_t)((v & ((1u << n) - 1)) << at);
+                uint8_t mask = (uint8_t)(((1u << n) - 1) << at);
+#ifndef GFX_MONO1_LSB_FIRST
+                set = reverse8(set);
+                mask = reverse8(mask);
+#endif
+                const uint8_t written = transparent ? set : mask;
+                const uint8_t value = (uint8_t)((fg ? set : 0) | (!transparent && bg ? mask & ~set : 0));
+                *p = (uint8_t)((*p & ~written) | value);
+                i += n;
             }
         }
     }
@@ -524,12 +588,13 @@ void blend_argb(gfx_surface *d, const gfx_surface *src, uint dx, uint dy, uint w
     }
 }
 
+
 template <typename F>
 constexpr gfx_ops make_ops(uint pixelsize) {
     using S = typename F::store;
     return gfx_ops{
-        &translate<F>, &putpixel<F>, &S::fillrect,  &S::copyrect,
-        &S::line,      &S::blit,     &blend_argb<F>, pixelsize,
+        &translate<F>, &putpixel<F>, &S::fillrect,     &S::copyrect,       &S::line,
+        &S::blit,      &blend_argb<F>, &S::mono_bitmap, pixelsize,
     };
 }
 
@@ -614,6 +679,39 @@ void gfx_line(gfx_surface *surface, uint x1, uint y1, uint x2, uint y2, uint col
     }
 
     surface->ops->line(surface, x1, y1, x2, y2, surface->ops->translate_color(color));
+}
+
+void gfx_draw_mono_bitmap(gfx_surface *surface, int x, int y, uint width, uint height,
+                          const uint8_t *bits, uint bits_stride, uint32_t fg, uint32_t bg,
+                          bool transparent) {
+    // clip, columns and rows off the left and top skipped in the bitmap
+    uint skip = 0;
+    if (x < 0) {
+        if ((uint)-(int64_t)x >= width) {
+            return;
+        }
+        skip = (uint)-(int64_t)x;
+        width -= skip;
+        x = 0;
+    }
+    if (y < 0) {
+        if ((uint)-(int64_t)y >= height) {
+            return;
+        }
+        bits += (size_t)(uint)-(int64_t)y * bits_stride;
+        height -= (uint)-(int64_t)y;
+        y = 0;
+    }
+    if ((uint)x >= surface->width || (uint)y >= surface->height || width == 0 || height == 0) {
+        return;
+    }
+    width = MIN(width, surface->width - (uint)x);
+    height = MIN(height, surface->height - (uint)y);
+
+    const gfx_ops *ops = surface->ops;
+    ops->mono_bitmap(surface, (uint)x, (uint)y, width, height, bits, bits_stride, skip,
+                     ops->translate_color(fg), transparent ? 0 : ops->translate_color(bg),
+                     transparent);
 }
 
 void gfx_clear(gfx_surface *surface, uint color) {

@@ -534,6 +534,61 @@ bool line_matches_model() {
     END_TEST;
 }
 
+void model_mono_bitmap(test_surface &t, int x, int y, uint w, uint h, const uint8_t *bits,
+                       uint stride, uint32_t fg, uint32_t bg, bool transparent) {
+    for (uint j = 0; j < h; j++) {
+        for (uint i = 0; i < w; i++) {
+            const int64_t px = (int64_t)x + i, py = (int64_t)y + j;
+            if (px < 0 || py < 0 || px >= t.width || py >= t.height) {
+                continue;
+            }
+            if ((bits[j * stride + i / 8] >> (i % 8)) & 1) {
+                t.mset((uint)px, (uint)py, model_convert(t.format, fg));
+            } else if (!transparent) {
+                t.mset((uint)px, (uint)py, model_convert(t.format, bg));
+            }
+        }
+    }
+}
+
+bool mono_bitmap_matches_model() {
+    BEGIN_TEST;
+
+    rng_seed(13);
+    uint8_t bits[3 * 20];
+    for (auto &b : bits) {
+        b = (uint8_t)rng();
+    }
+    for (auto f : kFormats) {
+        test_surface t{};
+        ASSERT_TRUE(t.init(f, 29, 17), "surface");
+        for (int n = 0; n < 60; n++) {
+            // partly off every edge, sometimes entirely off
+            const int x = (int)rng_below(t.width + 24) - 20;
+            const int y = (int)rng_below(t.height + 24) - 20;
+            const uint w = 1 + rng_below(24), h = 1 + rng_below(20);
+            const uint32_t fg = random_color(f), bg = random_color(f);
+            const bool transparent = rng() & 1;
+            gfx_draw_mono_bitmap(t.s, x, y, w, h, bits, 3, fg, bg, transparent);
+            model_mono_bitmap(t, x, y, w, h, bits, 3, fg, bg, transparent);
+            if (!t.matches("mono bitmap")) {
+                unittest_printf("%ux%u at %d,%d%s\n", w, h, x, y, transparent ? " transparent" : "");
+                all_ok = false;
+                break;
+            }
+        }
+        // coordinates far enough off to overflow a careless clip
+        gfx_draw_mono_bitmap(t.s, INT_MIN, 2, 8, 2, bits, 3, 0xffffffff, 0, false);
+        gfx_draw_mono_bitmap(t.s, 2, INT_MIN, 8, 2, bits, 3, 0xffffffff, 0, false);
+        gfx_draw_mono_bitmap(t.s, -4, 1, UINT_MAX, 2, bits, 3, 0xffffffff, 0, true);
+        model_mono_bitmap(t, -4, 1, t.width + 4, 2, bits, 3, 0xffffffff, 0, true);
+        EXPECT_TRUE(t.matches("mono bitmap far off"));
+        t.destroy();
+    }
+
+    END_TEST;
+}
+
 void model_blit(test_surface &dst, const test_surface &src, uint dx, uint dy) {
     if (dx >= dst.width || dy >= dst.height) {
         return;
@@ -682,6 +737,7 @@ RUN_TEST(copyrect_every_direction)
 RUN_TEST(copyrect_mono1_aligned)
 RUN_TEST(clipping_huge_sizes)
 RUN_TEST(line_matches_model)
+RUN_TEST(mono_bitmap_matches_model)
 RUN_TEST(blend_copies_opaque_formats)
 RUN_TEST(blend_argb_onto_every_format)
 RUN_TEST(blend_other_formats_leaves_target)

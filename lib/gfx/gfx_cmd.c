@@ -115,8 +115,8 @@ static void gfx_bench(uint w, uint h) {
     };
 
     printf("%ux%u offscreen; clear, scroll and putpixel (every pixel once) per frame\n", w, h);
-    printf("%-9s %9s %9s %9s %9s %9s %9s %9s\n", "format", "clear us", "8x8 ns", "scroll us",
-           "pixels us", "line us", "copy64 us", "blend64 us");
+    printf("%-9s %9s %9s %9s %9s %9s %9s %9s %9s\n", "format", "clear us", "8x8 ns", "scroll us",
+           "pixels us", "line us", "glyph ns", "copy64 us", "blend64 us");
 
     for (size_t i = 0; i < countof(formats); i++) {
         const gfx_format f = formats[i];
@@ -169,6 +169,17 @@ static void gfx_bench(uint w, uint h) {
         }
         const uint line = (uint)((current_time_hires() - t) / lines);
 
+        // 6x12 glyphs, like lib/font's, over a background
+        static const uint8_t glyph[12] = {0x0c, 0x12, 0x21, 0x21, 0x3f, 0x21,
+                                          0x21, 0x21, 0x00, 0x1e, 0x00, 0x00};
+        const uint glyphs = 10000;
+        t = current_time_hires();
+        for (uint n = 0; n < glyphs; n++) {
+            gfx_draw_mono_bitmap(s, (int)((n * 6) % (w - 6)), (int)((n / 100 * 12) % (h - 12)), 6,
+                                 12, glyph, 1, 0xffffffff, 0xff000000, false);
+        }
+        const uint glyph_ns = (uint)((current_time_hires() - t) * 1000 / glyphs);
+
         // a 64x64 surface of the same format copied on, and a half transparent ARGB one
         // blended on
         const uint blits = 100;
@@ -197,8 +208,8 @@ static void gfx_bench(uint w, uint h) {
         }
 
         // an ARGB 8888 source always blends, so it has no copy
-        printf("%-9s %9u %9u %9u %9u %9u ", bench_format_name(f), clear, fill8, scroll, putpixel,
-               line);
+        printf("%-9s %9u %9u %9u %9u %9u %9u ", bench_format_name(f), clear, fill8, scroll,
+               putpixel, line, glyph_ns);
         if (f == GFX_FORMAT_ARGB_8888) {
             printf("%9s %9u\n", "-", blend);
         } else {

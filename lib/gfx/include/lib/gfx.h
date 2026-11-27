@@ -34,6 +34,10 @@
 //     gfx_fillrect(sprite, 0, 0, 32, 32, 0x80ff0000);    // half transparent red
 //     gfx_surface_blend(s, sprite, 100, 100);
 //
+// Text, one glyph at a time from a 1bpp font (here 8 pixels wide, one byte a row):
+//
+//     gfx_draw_mono_bitmap(s, x, y, 8, 16, &font[c * 16], 1, fg, bg, false);
+//
 // The drawing calls don't allocate, take a lock or use floating point, so they are safe from a
 // print callback with interrupts off. The surface is not locked: serialize drawing on a shared
 // surface yourself.
@@ -93,6 +97,13 @@ void gfx_putpixel(gfx_surface *surface, uint x, uint y, uint color);
 // draw a single pixel line from x1,y1 to x2,y2, both ends included; nothing is drawn if
 // either end is off the surface
 void gfx_line(gfx_surface *surface, uint x1, uint y1, uint x2, uint y2, uint color);
+
+// draw a 1bpp bitmap, width x height, at x,y (which may be negative). Bit n of a row is
+// column n (LSB leftmost); each row is bits_stride bytes. Set bits draw fg, clear bits bg,
+// or nothing when transparent. One call per glyph is the way to draw text.
+void gfx_draw_mono_bitmap(gfx_surface *surface, int x, int y, uint width, uint height,
+                          const uint8_t *bits, uint bits_stride, uint32_t fg, uint32_t bg,
+                          bool transparent);
 
 // fill the entire surface with a color and flush it
 void gfx_clear(gfx_surface *surface, uint color);
