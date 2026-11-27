@@ -13,6 +13,7 @@
 #include <kernel/event.h>
 #include <kernel/mutex.h>
 #include <kernel/thread.h>
+#include <kernel/timer.h>
 #include <lk/compiler.h>
 #include <lk/debug.h>
 #include <lk/err.h>
@@ -20,6 +21,8 @@
 #include <lk/trace.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include <atomic>
 
 #if WITH_KERNEL_VM
 #include <kernel/vm.h>
@@ -55,6 +58,13 @@ struct virtio_gpu_dev {
     uint32_t next_resource_id;
 
     event_t flush_event;
+
+    // A flush request arms flush_timer, whose callback wakes the flusher thread. Flushes are
+    // requested from print callbacks, which may run with the thread lock held, so the request
+    // must not signal an event itself. flush_armed is 1 while the timer is pending; an int,
+    // since riscv has no byte sized atomics and gcc 11 won't expand a bool one inline.
+    timer_t flush_timer;
+    std::atomic<int> flush_armed;
 
     /* framebuffer */
     void *fb;
@@ -416,6 +426,8 @@ status_t virtio_gpu_init(virtio_device *dev) {
     mutex_init(&gdev->lock);
     event_init(&gdev->io_event, false, EVENT_FLAG_AUTOUNSIGNAL);
     event_init(&gdev->flush_event, false, EVENT_FLAG_AUTOUNSIGNAL);
+    timer_initialize(&gdev->flush_timer);
+    gdev->flush_armed.store(0);
 
     gdev->dev = dev;
     dev->set_priv(gdev);
@@ -543,8 +555,27 @@ int virtio_gpu_flush_thread(void *arg) {
     return 0;
 }
 
+// in interrupt context, where the thread lock can't already be held by this cpu
+handler_return virtio_gpu_flush_timer(timer_t *t, lk_time_t now, void *arg) {
+    auto *gdev = (virtio_gpu_dev *)arg;
+
+    gdev->flush_armed.store(0);
+    event_signal(&gdev->flush_event, false);
+    return INT_RESCHEDULE;
+}
+
+// How long a flush request waits before the screen is pushed; requests in the meantime
+// ride along, so a burst of console output costs one transfer.
+constexpr lk_time_t kFlushDelayMs = 10;
+
+// Called from gfx_flush() and friends, possibly from a print callback with the thread lock
+// held: so it only arms a timer, which takes the timer lock, already ordered after the
+// thread lock (thread_sleep() arms its timer holding it).
 void virtio_gpu_gfx_flush(uint starty, uint endy) {
-    event_signal(&the_gdev->flush_event, !arch_ints_disabled());
+    virtio_gpu_dev *gdev = the_gdev;
+    if (gdev->flush_armed.exchange(1) == 0) {
+        timer_set_oneshot(&gdev->flush_timer, kFlushDelayMs, virtio_gpu_flush_timer, gdev);
+    }
 }
 
 } // namespace

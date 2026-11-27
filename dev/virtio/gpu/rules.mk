@@ -6,6 +6,7 @@ MODULE_SRCS += $(LOCAL_DIR)/virtio-gpu.cpp
 
 MODULE_DEPS += \
 	dev/virtio \
-	lib/gfx
+	lib/gfx \
+	lib/libcpp
 
 include make/module.mk
