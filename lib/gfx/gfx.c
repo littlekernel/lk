@@ -133,18 +133,18 @@ void gfx_copyrect(gfx_surface *surface, uint x, uint y, uint width, uint height,
     }
 
     // clip the width to src or dest
-    if (x + width > surface->width) {
+    if (width > surface->width - x) {
         width = surface->width - x;
     }
-    if (x2 + width > surface->width) {
+    if (width > surface->width - x2) {
         width = surface->width - x2;
     }
 
     // clip the height to src or dest
-    if (y + height > surface->height) {
+    if (height > surface->height - y) {
         height = surface->height - y;
     }
-    if (y2 + height > surface->height) {
+    if (height > surface->height - y2) {
         height = surface->height - y2;
     }
 
@@ -168,12 +168,12 @@ void gfx_fillrect(gfx_surface *surface, uint x, uint y, uint width, uint height,
     }
 
     // clip the width
-    if (x + width > surface->width) {
+    if (width > surface->width - x) {
         width = surface->width - x;
     }
 
     // clip the height
-    if (y + height > surface->height) {
+    if (height > surface->height - y) {
         height = surface->height - y;
     }
 
@@ -211,7 +211,7 @@ static void spanmono1(gfx_surface *surface, uint x, uint y, uint width, gfx_span
     }
 
     // Clip
-    if ((x + width) > surface->width) {
+    if (width > surface->width - x) {
         width = surface->width - x;
     }
 
@@ -581,12 +581,12 @@ void gfx_surface_blend(struct gfx_surface *target, struct gfx_surface *source, u
     }
 
     uint width = source->width;
-    if (destx + width > target->width) {
+    if (width > target->width - destx) {
         width = target->width - destx;
     }
 
     uint height = source->height;
-    if (desty + height > target->height) {
+    if (height > target->height - desty) {
         height = target->height - desty;
     }
 

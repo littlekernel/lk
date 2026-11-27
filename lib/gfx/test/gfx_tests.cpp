@@ -11,6 +11,7 @@
 
 #include <lib/gfx.h>
 #include <lib/unittest.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -443,6 +444,31 @@ bool copyrect_mono1_aligned() {
     END_TEST;
 }
 
+bool clipping_huge_sizes() {
+    BEGIN_TEST;
+
+    // sizes whose end coordinate wraps a uint must still clip to the surface
+    rng_seed(9);
+    for (auto f : kFormats) {
+        test_surface t{};
+        ASSERT_TRUE(t.init(f, 21, 9), "surface");
+        const uint huge[] = {UINT_MAX, UINT_MAX - 3, UINT_MAX - 20};
+        for (auto big : huge) {
+            const uint32_t c = random_color(f);
+            gfx_fillrect(t.s, 5, 2, big, 3, c);
+            model_fillrect(t, 5, 2, big, 3, c);
+            gfx_fillrect(t.s, 1, 4, 2, big, c);
+            model_fillrect(t, 1, 4, 2, big, c);
+            gfx_copyrect(t.s, 3, 1, big, big, 6, 2);
+            model_copyrect(t, 3, 1, big, big, 6, 2);
+        }
+        EXPECT_TRUE(t.matches("huge sizes"));
+        t.destroy();
+    }
+
+    END_TEST;
+}
+
 void model_blit(test_surface &dst, const test_surface &src, uint dx, uint dy) {
     if (dx >= dst.width || dy >= dst.height) {
         return;
@@ -489,6 +515,7 @@ RUN_TEST(color_conversion)
 RUN_TEST(copyrect_matches_model)
 RUN_TEST(copyrect_every_direction)
 RUN_TEST(copyrect_mono1_aligned)
+RUN_TEST(clipping_huge_sizes)
 RUN_TEST(blend_copies_opaque_formats)
 END_TEST_CASE(gfx_tests)
 
