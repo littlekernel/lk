@@ -62,7 +62,9 @@ include make/module.mk
   `rules.mk` has been parsed. It is for acting on a variable other modules add to, whatever
   order they were parsed in: `lib/gfx/late.mk` turns the `GFX_FORMATS` that display drivers
   name into `GFX_FORMAT_ENABLE_*` defines. Anything it adds to `GLOBAL_DEFINES` lands in
-  `config.h` like the rest.
+  `config.h` like the rest. It is not a module definition: no `MODULE_*` variables, no
+  `include make/module.mk`, and modules it adds to `MODULES` are not built. See
+  `docs/source_tree_structure.md` for the parse order that makes it necessary.
 - Modules are built as separate ELF .o files and linked into the final kernel image
 - Modules that include any `std::` header must declare `MODULE_DEPS += lib/libcpp` (see `dev/bus/pci/rules.mk`)
 - Modules commonly export their include name space that matches the name of the module.
@@ -598,6 +600,9 @@ and CI passes `-d`, so an undeclared dependency fails the gcc CI matrix.
 3. Implement: `platform_early_init()`, `platform_init()`, `platform_halt()`
 4. Create target in `target/<board>/rules.mk` that includes platform
 5. Create project in `project/<board>-test.mk`
+6. If it provides `display_get_framebuffer()`, name the format it hands out in its
+   `rules.mk` (`GFX_FORMATS += RGB_565`), so a build without tests carries only that format's
+   drawing code
 
 ### Debugging
 
