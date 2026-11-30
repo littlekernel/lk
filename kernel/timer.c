@@ -17,6 +17,12 @@
  *
  * Timer callback functions are called in interrupt context.
  *
+ * While a callback runs, timer->active_cpu names its cpu. timer_cancel() waits
+ * for it to go back to TIMER_NO_CPU, which timer_tick() stores after its last
+ * access to the timer, so a canceled timer may be freed as soon as
+ * timer_cancel() returns. A timer that fired is touched after its callback
+ * too, so it also needs a timer_cancel() before its storage is reused.
+ *
  * @{
  */
 #include <kernel/timer.h>
@@ -41,6 +47,26 @@ struct timer_state {
 } __CPU_ALIGN;
 
 static struct timer_state timers[SMP_MAX_CPUS];
+
+/*
+ * active_cpu and cancel are read outside timer_lock, so they follow one rule
+ * (Zircon's TimerSyncVar): written only under the lock, with release; read under
+ * it relaxed, the lock ordering it; read outside it with acquire, pairing with
+ * the write so the reader also sees everything done before it.
+ */
+#define TIMER_SYNC_STORE(field, val)                         \
+    do {                                                     \
+        DEBUG_ASSERT(spin_lock_held(&timer_lock));           \
+        __atomic_store_n(&(field), (val), __ATOMIC_RELEASE); \
+    } while (0)
+
+#define TIMER_SYNC_LOAD_LOCKED(field)                  \
+    ({                                                 \
+        DEBUG_ASSERT(spin_lock_held(&timer_lock));     \
+        __atomic_load_n(&(field), __ATOMIC_RELAXED);   \
+    })
+
+#define TIMER_SYNC_LOAD_UNLOCKED(field) __atomic_load_n(&(field), __ATOMIC_ACQUIRE)
 
 static enum handler_return timer_tick(void *arg, lk_time_t now);
 
@@ -75,9 +101,21 @@ static void timer_set(timer_t *timer, lk_time_t delay, lk_time_t period, timer_c
     LTRACEF("timer %p, delay %u, period %u, callback %p, arg %p\n", timer, delay, period, callback, arg);
 
     DEBUG_ASSERT(timer->magic == TIMER_MAGIC);
+    DEBUG_ASSERT(callback);
+
+    arch_interrupt_saved_state_t state = spin_lock_irqsave(&timer_lock);
 
     if (list_in_list(&timer->node)) {
         panic("timer %p already in list\n", timer);
+    }
+
+    uint cpu = arch_curr_cpu_num();
+
+    /* re-armed from its own callback while another cpu waits in timer_cancel(): stay canceled */
+    if (TIMER_SYNC_LOAD_LOCKED(timer->active_cpu) == (int)cpu &&
+        TIMER_SYNC_LOAD_LOCKED(timer->cancel)) {
+        spin_unlock_irqrestore(&timer_lock, state);
+        return;
     }
 
     now = current_time();
@@ -85,12 +123,10 @@ static void timer_set(timer_t *timer, lk_time_t delay, lk_time_t period, timer_c
     timer->periodic_time = period;
     timer->callback = callback;
     timer->arg = arg;
+    TIMER_SYNC_STORE(timer->cancel, false);
 
     LTRACEF("scheduled time %u\n", timer->scheduled_time);
 
-    arch_interrupt_saved_state_t state = spin_lock_irqsave(&timer_lock);
-
-    uint cpu = arch_curr_cpu_num();
     insert_timer_in_queue(cpu, timer);
 
 #if PLATFORM_HAS_DYNAMIC_TIMER
@@ -146,19 +182,35 @@ void timer_set_periodic(timer_t *timer, lk_time_t period, timer_callback callbac
 
 /**
  * @brief  Cancel a pending timer
+ *
+ * If the callback is running on another cpu, spin until it returns. The caller
+ * must not hold a lock the callback takes, unless the callback takes it with
+ * timer_trylock_or_cancel().
+ *
+ * @return true if the timer was dequeued before it fired
  */
-void timer_cancel(timer_t *timer) {
+bool timer_cancel(timer_t *timer) {
     DEBUG_ASSERT(timer->magic == TIMER_MAGIC);
 
     arch_interrupt_saved_state_t state = spin_lock_irqsave(&timer_lock);
 
-#if PLATFORM_HAS_DYNAMIC_TIMER
     uint cpu = arch_curr_cpu_num();
 
+#if PLATFORM_HAS_DYNAMIC_TIMER
     timer_t *oldhead = list_peek_head_type(&timers[cpu].timer_queue, timer_t, node);
 #endif
 
-    if (list_in_list(&timer->node))
+    /* callbacks run with interrupts off, so active here means we are inside it */
+    const bool in_own_callback =
+        TIMER_SYNC_LOAD_LOCKED(timer->active_cpu) == (int)cpu;
+
+    /* seen by a callback in flight elsewhere, in timer_trylock_or_cancel() or timer_set().
+     * Not set from the callback itself, which may cancel and then re-arm its timer. */
+    if (!in_own_callback)
+        TIMER_SYNC_STORE(timer->cancel, true);
+
+    const bool dequeued = list_in_list(&timer->node);
+    if (dequeued)
         list_delete(&timer->node);
 
     /* to keep it from being reinserted into the queue if called from
@@ -189,6 +241,36 @@ void timer_cancel(timer_t *timer) {
 #endif
 
     spin_unlock_irqrestore(&timer_lock, state);
+
+    // Wait for any in-flight callback on another CPU to complete before returning.
+    if (!in_own_callback) {
+        while (TIMER_SYNC_LOAD_UNLOCKED(timer->active_cpu) != TIMER_NO_CPU) {
+            arch_spinloop_pause();
+        }
+    }
+
+    return dequeued;
+}
+
+/**
+ * @brief  Take a lock from inside a timer callback unless the timer is canceled
+ *
+ * For a callback that needs a lock its canceler may hold while waiting in
+ * timer_cancel(). Must be called from the timer's own callback.
+ *
+ * @return true with the lock held, or false once timer_cancel() has been called
+ */
+bool timer_trylock_or_cancel(timer_t *timer, spin_lock_t *lock) {
+    DEBUG_ASSERT(timer->magic == TIMER_MAGIC);
+    DEBUG_ASSERT(arch_ints_disabled());
+    DEBUG_ASSERT(TIMER_SYNC_LOAD_UNLOCKED(timer->active_cpu) == (int)arch_curr_cpu_num());
+
+    while (spin_trylock(lock) != 0) {
+        if (TIMER_SYNC_LOAD_UNLOCKED(timer->cancel))
+            return false;
+        arch_spinloop_pause();
+    }
+    return true;
 }
 
 /* called at interrupt time to process any pending timers */
@@ -221,6 +303,15 @@ static enum handler_return timer_tick(void *arg, lk_time_t now) {
         DEBUG_ASSERT(timer && timer->magic == TIMER_MAGIC);
         list_delete(&timer->node);
 
+        /* read under the lock: a cancel from another cpu clears them */
+        const timer_callback callback = timer->callback;
+        void *const callback_arg = timer->arg;
+        const bool periodic = timer->periodic_time > 0;
+        DEBUG_ASSERT(callback);
+
+        /* a canceler now waits for this to go back to TIMER_NO_CPU */
+        TIMER_SYNC_STORE(timer->active_cpu, (int)cpu);
+
         /* we pulled it off the list, release the list lock to handle it */
         spin_unlock(&timer_lock);
 
@@ -228,11 +319,9 @@ static enum handler_return timer_tick(void *arg, lk_time_t now) {
 
         THREAD_STATS_INC(timers);
 
-        bool periodic = timer->periodic_time > 0;
-
-        LTRACEF("timer %p firing callback %p, arg %p\n", timer, timer->callback, timer->arg);
-        KEVLOG_TIMER_CALL(timer->callback, timer->arg);
-        if (timer->callback(timer, now, timer->arg) == INT_RESCHEDULE)
+        LTRACEF("timer %p firing callback %p, arg %p\n", timer, callback, callback_arg);
+        KEVLOG_TIMER_CALL(callback, callback_arg);
+        if (callback(timer, now, callback_arg) == INT_RESCHEDULE)
             ret = INT_RESCHEDULE;
 
         /* it may have been requeued or periodic, grab the lock so we can safely inspect it */
@@ -249,6 +338,9 @@ static enum handler_return timer_tick(void *arg, lk_time_t now) {
             }
             insert_timer_in_queue(cpu, timer);
         }
+
+        /* last access to the timer: a canceler may free it once it sees this */
+        TIMER_SYNC_STORE(timer->active_cpu, TIMER_NO_CPU);
     }
 
 #if PLATFORM_HAS_DYNAMIC_TIMER

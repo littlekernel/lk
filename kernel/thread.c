@@ -781,6 +781,9 @@ void thread_sleep(lk_time_t delay) {
     current_thread->state = THREAD_SLEEPING;
     thread_resched();
     THREAD_UNLOCK(state);
+
+    // The handler woke us, but timer_tick on its cpu may not be done with the timer yet.
+    timer_cancel(&timer);
 }
 
 /**
@@ -1197,7 +1200,10 @@ static enum handler_return wait_queue_timeout_handler(timer_t *timer, lk_time_t 
 
     DEBUG_ASSERT(thread->magic == THREAD_MAGIC);
 
-    spin_lock(&thread_lock);
+    // The thread may already be awake and in wait_queue_block_etc()'s timer_cancel(),
+    // holding thread_lock while it waits for this callback to return, so back off on cancel.
+    if (!timer_trylock_or_cancel(timer, &thread_lock))
+        return INT_NO_RESCHEDULE;
 
     enum handler_return ret = INT_NO_RESCHEDULE;
     if (thread_unblock_from_wait_queue(thread, ERR_TIMED_OUT) >= NO_ERROR) {
@@ -1277,7 +1283,9 @@ status_t wait_queue_block_etc(wait_queue_t *wait, lk_time_t timeout, uint flags)
 
     current_thread->interruptible = false;
 
-    /* we don't really know if the timer fired or not, so it's better safe to try to cancel it */
+    /* we don't really know if the timer fired or not, so it's better safe to try to cancel it.
+     * This also waits out a timeout callback still running on another cpu, which must be done
+     * before the timer goes out of scope. */
     if (timeout != INFINITE_TIME) {
         timer_cancel(&timer);
     }
