@@ -26,6 +26,12 @@
 
 __BEGIN_CDECLS
 
+#if ARCH_HAS_SPINLOOP_PAUSE
+static inline void arch_spinloop_pause(void) {
+    __asm__ volatile("yield" ::: "memory");
+}
+#endif
+
 #if ARM_ISA_ARMV7 || ARM_ISA_ARMV8 || (ARM_ISA_ARMV6 && !__thumb__)
 #define ENABLE_CYCLE_COUNTER 1
 
@@ -48,12 +54,6 @@ static inline bool arch_fiqs_disabled(void) {
 
     return !!state;
 }
-
-#if ARCH_HAS_SPINLOOP_PAUSE
-static inline void arch_spinloop_pause(void) {
-    __asm__ volatile("yield" ::: "memory");
-}
-#endif
 
 static inline ulong arch_cycle_count(void) {
 #if ARM_ISA_ARMV7M || ARM_ISA_ARMV8M
