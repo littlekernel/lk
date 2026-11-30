@@ -8,6 +8,7 @@ MODULE_SRCS += \
 	$(LOCAL_DIR)/kill_signal_tests.c \
 	$(LOCAL_DIR)/mp_tests.c \
 	$(LOCAL_DIR)/port_tests.c \
+	$(LOCAL_DIR)/spinlock_tests.c \
 	$(LOCAL_DIR)/thread_tests.c \
 
 MODULE_DEPS += \
