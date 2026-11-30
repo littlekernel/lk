@@ -652,8 +652,11 @@ moved any text the table names, so a link order or relaxation surprise is loud.
   - Tests are auto-discovered and run with `ut all` on the command line shell, or automatically
     at boot time via the `lk.autorun` kernel command line variable (see above).
   - Self-validating tests belong here, next to the code they exercise: `kernel/test/` covers the
-    thread, mutex, semaphore, event and port primitives plus the platform clock invariants,
-    `arch/test/` covers MMU and FPU context switching.
+    thread, mutex, semaphore, event and port primitives, cross cpu timer cancellation, plus the
+    platform clock invariants, `arch/test/` covers MMU and FPU context switching.
+  - The timer stress tests in `kernel/test/timer_tests.c` run for 100ms each under `ut all` on
+    SMP builds. `timer_stress [seconds per test] [wait|sleep|poison|periodic]` runs them for
+    longer; their races need real parallelism, so run it under KVM or on bare metal.
   - `arch/arm/arm-m` is covered by the `platform/mps2` targets, which run the suite on a
     Cortex-M3, M4, M7, M33 and M55 under QEMU. The other cortex-m projects in the tree are
     build-only: they have no way to run a script at boot or to exit the emulator afterwards.

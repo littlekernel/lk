@@ -6,17 +6,30 @@
  * https://opensource.org/licenses/MIT
  */
 
-/* Cross cpu tests for kernel/timer.c. They need a second cpu and skip without one. */
+/* Cross cpu tests for kernel/timer.c. They need a second cpu and skip without one.
+ *
+ * The stress tests run briefly under ut all. For longer runs on real hardware with more
+ * cores, use the console command: timer_stress [seconds per test] [wait|sleep|poison|periodic]
+ * The windows they aim at are narrow, so a run under KVM or on bare metal is worth far
+ * more than one under TCG, which serializes the cpus. */
 
+#include <arch/atomic.h>
 #include <arch/ops.h>
+#include <kernel/event.h>
 #include <kernel/mp.h>
+#include <kernel/mutex.h>
 #include <kernel/spinlock.h>
 #include <kernel/thread.h>
 #include <kernel/timer.h>
 #include <lib/unittest.h>
+#include <lk/compiler.h>
+#include <lk/console_cmd.h>
 #include <lk/err.h>
 #include <platform.h>
 #include <platform/time.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 #if WITH_SMP
 // A callback held in flight on one cpu while another cpu cancels it.
@@ -181,7 +194,679 @@ static bool test_timer_trylock_or_cancel(void) {
     END_TEST;
 }
 
+#if WITH_SMP
+/* Stress tests. Each runs a set of worker threads for a while and reports what it saw. */
+
+#define STRESS_UT_MS 100
+#define STRESS_STACK_SIZE 8192
+
+struct stress_report {
+    int threads;
+    int iterations;
+    int failures;
+};
+
+struct stress_cpus {
+    uint count;
+    uint cpu[SMP_MAX_CPUS];
+};
+
+static void stress_get_cpus(struct stress_cpus *c) {
+    const mp_cpu_mask_t mask = mp_get_active_mask();
+    c->count = 0;
+    for (uint i = 0; i < SMP_MAX_CPUS; i++) {
+        if (mask & (1U << i)) {
+            c->cpu[c->count++] = i;
+        }
+    }
+}
+
+static uint32_t stress_rand(uint32_t *state) {
+    uint32_t x = *state;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    *state = x;
+    return x;
+}
+
+static uint32_t stress_seed(const void *p) {
+    const uint32_t s = (uint32_t)(uintptr_t)p ^ ((uint32_t)current_time_hires() * 2654435761u);
+    return s ? s : 1;
+}
+
+/* safe in a timer callback */
+static void stress_spin_us(uint32_t us) {
+    const lk_bigtime_t start = current_time_hires();
+    while (current_time_hires() - start < us) {
+        arch_spinloop_pause();
+    }
+}
+
+static int stress_load(const int *p) {
+    return __atomic_load_n(p, __ATOMIC_ACQUIRE);
+}
+
+/* Creates and starts a thread per stride-sized arg; returns how many started. */
+static int stress_start(thread_t **threads, int n, const char *name, thread_start_routine entry,
+                        void *args, size_t stride) {
+    int started = 0;
+    for (int i = 0; i < n; i++) {
+        threads[i] = thread_create(name, entry, (char *)args + i * stride, DEFAULT_PRIORITY,
+                                   STRESS_STACK_SIZE);
+        if (!threads[i]) {
+            break;
+        }
+        thread_resume(threads[i]);
+        started++;
+    }
+    return started;
+}
+
+static void stress_join(thread_t **threads, int n) {
+    for (int i = 0; i < n; i++) {
+        thread_join(threads[i], NULL, INFINITE_TIME);
+    }
+}
+
+/*
+ * Timed waits. Waiters block on events and a mutex with 0-2ms timeouts while wakers
+ * signal them at random. After each, a waiter blocks again on an ack event a waker always
+ * signals: a timeout left over from the first wait would end that one with ERR_TIMED_OUT.
+ */
+struct tw_state;
+
+struct tw_waiter {
+    event_t ev;
+    event_t ack;
+    int want_ack;
+    struct tw_state *st;
+};
+
+struct tw_state {
+    mutex_t lock;
+    struct tw_waiter *w;
+    int nwaiters;
+    int stop;
+    int waiters_left;
+    int iterations;
+    int timeouts;
+    int bad_wait;
+    int bad_ack;
+};
+
+static int tw_waiter_thread(void *arg) {
+    struct tw_waiter *w = arg;
+    struct tw_state *st = w->st;
+    uint32_t rng = stress_seed(w);
+
+    while (!stress_load(&st->stop)) {
+        const lk_time_t timeout = stress_rand(&rng) % 3;
+        status_t err;
+        if (stress_rand(&rng) & 1) {
+            err = event_wait_timeout(&w->ev, timeout);
+        } else {
+            err = mutex_acquire_timeout(&st->lock, timeout);
+            if (err == NO_ERROR) {
+                stress_spin_us(stress_rand(&rng) % 200);
+                mutex_release(&st->lock);
+            }
+        }
+        if (err == ERR_TIMED_OUT) {
+            atomic_add(&st->timeouts, 1);
+        } else if (err != NO_ERROR) {
+            atomic_add(&st->bad_wait, 1);
+        }
+
+        __atomic_store_n(&w->want_ack, 1, __ATOMIC_RELEASE);
+        if (event_wait_timeout(&w->ack, 5000) != NO_ERROR) {
+            atomic_add(&st->bad_ack, 1);
+        }
+        atomic_add(&st->iterations, 1);
+    }
+
+    atomic_add(&st->waiters_left, -1);
+    return 0;
+}
+
+static int tw_waker_thread(void *arg) {
+    struct tw_state *st = arg;
+    uint32_t rng = stress_seed(get_current_thread());
+
+    while (stress_load(&st->waiters_left) > 0) {
+        for (int i = 0; i < st->nwaiters; i++) {
+            struct tw_waiter *w = &st->w[i];
+            if (__atomic_exchange_n(&w->want_ack, 0, __ATOMIC_ACQ_REL)) {
+                event_signal(&w->ack, false);
+            } else if ((stress_rand(&rng) & 3) == 0) {
+                event_signal(&w->ev, false);
+            }
+        }
+        stress_spin_us(stress_rand(&rng) % 300);
+        thread_yield();
+    }
+    return 0;
+}
+
+static struct stress_report stress_timed_waits(lk_time_t duration, bool verbose) {
+    struct stress_report r = {};
+    struct stress_cpus cpus;
+    stress_get_cpus(&cpus);
+
+    const int nwaiters = 2 * cpus.count;
+    const int nwakers = cpus.count > 2 ? cpus.count / 2 : 1;
+
+    struct tw_state *st = calloc(1, sizeof(*st));
+    struct tw_waiter *w = calloc(nwaiters, sizeof(*w));
+    thread_t **threads = calloc(nwaiters + nwakers, sizeof(*threads));
+    if (!st || !w || !threads) {
+        r.failures = 1;
+        goto out;
+    }
+
+    mutex_init(&st->lock);
+    st->w = w;
+    st->nwaiters = nwaiters;
+    st->waiters_left = nwaiters;
+    for (int i = 0; i < nwaiters; i++) {
+        event_init(&w[i].ev, false, EVENT_FLAG_AUTOUNSIGNAL);
+        event_init(&w[i].ack, false, EVENT_FLAG_AUTOUNSIGNAL);
+        w[i].st = st;
+    }
+
+    const int waiters = stress_start(threads, nwaiters, "tw waiter", tw_waiter_thread, w,
+                                     sizeof(*w));
+    /* the ones that never started will not count themselves out */
+    atomic_add(&st->waiters_left, waiters - nwaiters);
+    const int wakers = stress_start(threads + waiters, nwakers, "tw waker", tw_waker_thread, st, 0);
+
+    thread_sleep(duration);
+    __atomic_store_n(&st->stop, 1, __ATOMIC_RELEASE);
+    stress_join(threads, waiters + wakers);
+
+    r.threads = waiters + wakers;
+    r.iterations = st->iterations;
+    r.failures = st->bad_wait + st->bad_ack + (waiters < nwaiters) + (wakers < nwakers);
+    if (verbose) {
+        printf("timer_stress wait: %d waiters %d wakers, %d iterations, %d timeouts, "
+               "%d bad waits, %d bad acks\n",
+               waiters, wakers, st->iterations, st->timeouts, st->bad_wait, st->bad_ack);
+    }
+
+    for (int i = 0; i < nwaiters; i++) {
+        event_destroy(&w[i].ev);
+        event_destroy(&w[i].ack);
+    }
+    mutex_destroy(&st->lock);
+
+out:
+    free(threads);
+    free(w);
+    free(st);
+    return r;
+}
+
+/*
+ * thread_sleep. The sleep timer lives in thread_sleep's frame; once the thread is back,
+ * it fills the same stack with a pattern and checks that no late write from the cpu that
+ * fired the timer lands in it. Yielders keep every cpu rescheduling, so a woken sleeper
+ * often runs on a cpu other than the one finishing its timer.
+ */
+#define STOMP_BYTES 512
+
+struct sleep_state {
+    int stop;
+    int iterations;
+    int stomped;
+};
+
+static __NO_INLINE void sleep_once(lk_time_t ms) {
+    thread_sleep(ms);
+}
+
+static __NO_INLINE bool stomp_check(uint32_t seed) {
+    volatile uint8_t buf[STOMP_BYTES];
+    for (int i = 0; i < STOMP_BYTES; i++) {
+        buf[i] = (uint8_t)(seed + i * 7);
+    }
+    stress_spin_us(50);
+    for (int i = 0; i < STOMP_BYTES; i++) {
+        if (buf[i] != (uint8_t)(seed + i * 7)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static int sleeper_thread(void *arg) {
+    struct sleep_state *st = arg;
+    uint32_t rng = stress_seed(get_current_thread());
+
+    while (!stress_load(&st->stop)) {
+        sleep_once(1 + stress_rand(&rng) % 2);
+        if (!stomp_check(stress_rand(&rng))) {
+            atomic_add(&st->stomped, 1);
+        }
+        atomic_add(&st->iterations, 1);
+    }
+    return 0;
+}
+
+static int yielder_thread(void *arg) {
+    struct sleep_state *st = arg;
+    while (!stress_load(&st->stop)) {
+        thread_yield();
+    }
+    return 0;
+}
+
+static struct stress_report stress_sleep(lk_time_t duration, bool verbose) {
+    struct stress_report r = {};
+    struct stress_cpus cpus;
+    stress_get_cpus(&cpus);
+
+    const int nsleepers = 2 * cpus.count;
+    const int nyielders = cpus.count;
+
+    struct sleep_state *st = calloc(1, sizeof(*st));
+    thread_t **threads = calloc(nsleepers + nyielders, sizeof(*threads));
+    if (!st || !threads) {
+        r.failures = 1;
+        goto out;
+    }
+
+    const int sleepers = stress_start(threads, nsleepers, "sleeper", sleeper_thread, st, 0);
+    const int yielders = stress_start(threads + sleepers, nyielders, "yielder", yielder_thread,
+                                      st, 0);
+
+    thread_sleep(duration);
+    __atomic_store_n(&st->stop, 1, __ATOMIC_RELEASE);
+    stress_join(threads, sleepers + yielders);
+
+    r.threads = sleepers + yielders;
+    r.iterations = st->iterations;
+    r.failures = st->stomped + (sleepers < nsleepers) + (yielders < nyielders);
+    if (verbose) {
+        printf("timer_stress sleep: %d sleepers %d yielders, %d iterations, %d stomped\n",
+               sleepers, yielders, st->iterations, st->stomped);
+    }
+
+out:
+    free(threads);
+    free(st);
+    return r;
+}
+
+/*
+ * Heap timers. Each worker arms a heap timer on one cpu, moves to another (usually), lets
+ * it get close to firing, cancels it, then poisons and frees it. timer_cancel()'s result
+ * must agree with whether the callback ran, and a callback must never see poison.
+ */
+#define POISON_MAGIC 0x706f6973 // 'pois'
+#define POISON_BYTE 0xa5
+
+struct poison_timer {
+    timer_t timer;
+    uint32_t magic;
+    uint32_t spin_us;
+    int fired;
+};
+
+struct poison_state {
+    const struct stress_cpus *cpus;
+    int stop;
+    int iterations;
+    int dequeued;
+    int fired;
+    int mismatched;
+    int no_memory;
+};
+
+/* callbacks reach it without trusting the (maybe poisoned) timer */
+static int poison_bad_callbacks;
+
+static enum handler_return poison_cb(timer_t *t, lk_time_t now, void *arg) {
+    struct poison_timer *p = arg;
+    if (p->magic != POISON_MAGIC) {
+        atomic_add(&poison_bad_callbacks, 1);
+        return INT_NO_RESCHEDULE;
+    }
+    stress_spin_us(p->spin_us);
+    __atomic_store_n(&p->fired, 1, __ATOMIC_RELEASE);
+    return INT_NO_RESCHEDULE;
+}
+
+static uint stress_pick_cpu(const struct stress_cpus *cpus, uint32_t *rng) {
+    return cpus->cpu[stress_rand(rng) % cpus->count];
+}
+
+/* another cpu three times out of four */
+static uint stress_pick_other_cpu(const struct stress_cpus *cpus, uint32_t *rng, uint cpu) {
+    uint other = stress_pick_cpu(cpus, rng);
+    if (other == cpu && (stress_rand(rng) & 3) != 0) {
+        for (uint i = 0; i < cpus->count; i++) {
+            if (cpus->cpu[i] == cpu) {
+                other = cpus->cpu[(i + 1) % cpus->count];
+                break;
+            }
+        }
+    }
+    return other;
+}
+
+static int poison_thread(void *arg) {
+    struct poison_state *st = arg;
+    thread_t *self = get_current_thread();
+    uint32_t rng = stress_seed(get_current_thread());
+
+    while (!stress_load(&st->stop)) {
+        struct poison_timer *p = malloc(sizeof(*p));
+        if (!p) {
+            atomic_add(&st->no_memory, 1);
+            break;
+        }
+        memset(p, 0, sizeof(*p));
+        timer_initialize(&p->timer);
+        p->magic = POISON_MAGIC;
+        p->spin_us = stress_rand(&rng) % 40;
+
+        const uint arm_cpu = stress_pick_cpu(st->cpus, &rng);
+        thread_set_pinned_cpu(self, arm_cpu);
+        timer_set_oneshot(&p->timer, stress_rand(&rng) % 3, poison_cb, p);
+        thread_set_pinned_cpu(self, stress_pick_other_cpu(st->cpus, &rng, arm_cpu));
+        stress_spin_us(stress_rand(&rng) % 1500);
+
+        const bool dequeued = timer_cancel(&p->timer);
+        const bool fired = stress_load(&p->fired);
+        if (dequeued == fired) {
+            atomic_add(&st->mismatched, 1);
+        }
+        atomic_add(dequeued ? &st->dequeued : &st->fired, 1);
+
+        memset(p, POISON_BYTE, sizeof(*p));
+        free(p);
+        atomic_add(&st->iterations, 1);
+    }
+
+    thread_set_pinned_cpu(self, -1);
+    return 0;
+}
+
+static struct stress_report stress_poison(lk_time_t duration, bool verbose) {
+    struct stress_report r = {};
+    struct stress_cpus cpus;
+    stress_get_cpus(&cpus);
+
+    const int nworkers = cpus.count;
+
+    struct poison_state *st = calloc(1, sizeof(*st));
+    thread_t **threads = calloc(nworkers, sizeof(*threads));
+    if (!st || !threads) {
+        r.failures = 1;
+        goto out;
+    }
+    st->cpus = &cpus;
+    __atomic_store_n(&poison_bad_callbacks, 0, __ATOMIC_RELEASE);
+
+    const int workers = stress_start(threads, nworkers, "poison", poison_thread, st, 0);
+
+    thread_sleep(duration);
+    __atomic_store_n(&st->stop, 1, __ATOMIC_RELEASE);
+    stress_join(threads, workers);
+
+    const int bad_callbacks = stress_load(&poison_bad_callbacks);
+    r.threads = workers;
+    r.iterations = st->iterations;
+    r.failures = st->mismatched + bad_callbacks + st->no_memory + (workers < nworkers);
+    if (verbose) {
+        printf("timer_stress poison: %d workers, %d iterations, %d dequeued, %d fired, "
+               "%d mismatched, %d callbacks on poison\n",
+               workers, st->iterations, st->dequeued, st->fired, st->mismatched, bad_callbacks);
+    }
+
+out:
+    free(threads);
+    free(st);
+    return r;
+}
+
+/*
+ * Periodic and self re-arming timers, cancelled from another cpu (usually) while firing
+ * every millisecond. Once timer_cancel() returns, the callback count must stay put and
+ * the timer must be off every queue.
+ */
+struct periodic_timer {
+    timer_t timer;
+    uint32_t magic;
+    uint32_t spin_us;
+    bool rearm;
+    int count;
+};
+
+struct periodic_state {
+    const struct stress_cpus *cpus;
+    int stop;
+    int iterations;
+    int callbacks;
+    int late;
+    int requeued;
+    int no_memory;
+};
+
+static int periodic_bad_callbacks;
+
+static enum handler_return periodic_cb(timer_t *t, lk_time_t now, void *arg) {
+    struct periodic_timer *p = arg;
+    if (p->magic != POISON_MAGIC) {
+        atomic_add(&periodic_bad_callbacks, 1);
+        return INT_NO_RESCHEDULE;
+    }
+    /* hold the callback in flight so a cancel from another cpu can land in it */
+    stress_spin_us(p->spin_us);
+    __atomic_store_n(&p->count, p->count + 1, __ATOMIC_RELEASE);
+    if (p->rearm) {
+        timer_set_oneshot(t, 1, periodic_cb, p);
+    }
+    return INT_NO_RESCHEDULE;
+}
+
+static int periodic_thread(void *arg) {
+    struct periodic_state *st = arg;
+    thread_t *self = get_current_thread();
+    uint32_t rng = stress_seed(get_current_thread());
+
+    while (!stress_load(&st->stop)) {
+        struct periodic_timer *p = malloc(sizeof(*p));
+        if (!p) {
+            atomic_add(&st->no_memory, 1);
+            break;
+        }
+        memset(p, 0, sizeof(*p));
+        timer_initialize(&p->timer);
+        p->magic = POISON_MAGIC;
+        p->rearm = stress_rand(&rng) & 1;
+        p->spin_us = stress_rand(&rng) % 50;
+
+        const uint arm_cpu = stress_pick_cpu(st->cpus, &rng);
+        thread_set_pinned_cpu(self, arm_cpu);
+        if (p->rearm) {
+            timer_set_oneshot(&p->timer, 1, periodic_cb, p);
+        } else {
+            timer_set_periodic(&p->timer, 1, periodic_cb, p);
+        }
+        thread_set_pinned_cpu(self, stress_pick_other_cpu(st->cpus, &rng, arm_cpu));
+        thread_sleep(stress_rand(&rng) % 4);
+        stress_spin_us(stress_rand(&rng) % 1000);
+
+        timer_cancel(&p->timer);
+        const int count = stress_load(&p->count);
+        thread_sleep(3);
+        if (stress_load(&p->count) != count) {
+            atomic_add(&st->late, 1);
+        }
+        if (list_in_list(&p->timer.node)) {
+            atomic_add(&st->requeued, 1);
+            timer_cancel(&p->timer);
+        }
+        atomic_add(&st->callbacks, count);
+
+        memset(p, POISON_BYTE, sizeof(*p));
+        free(p);
+        atomic_add(&st->iterations, 1);
+    }
+
+    thread_set_pinned_cpu(self, -1);
+    return 0;
+}
+
+static struct stress_report stress_periodic(lk_time_t duration, bool verbose) {
+    struct stress_report r = {};
+    struct stress_cpus cpus;
+    stress_get_cpus(&cpus);
+
+    const int nworkers = cpus.count;
+
+    struct periodic_state *st = calloc(1, sizeof(*st));
+    thread_t **threads = calloc(nworkers, sizeof(*threads));
+    if (!st || !threads) {
+        r.failures = 1;
+        goto out;
+    }
+    st->cpus = &cpus;
+    __atomic_store_n(&periodic_bad_callbacks, 0, __ATOMIC_RELEASE);
+
+    const int workers = stress_start(threads, nworkers, "periodic", periodic_thread, st, 0);
+
+    thread_sleep(duration);
+    __atomic_store_n(&st->stop, 1, __ATOMIC_RELEASE);
+    stress_join(threads, workers);
+
+    const int bad_callbacks = stress_load(&periodic_bad_callbacks);
+    r.threads = workers;
+    r.iterations = st->iterations;
+    r.failures = st->late + st->requeued + bad_callbacks + st->no_memory + (workers < nworkers);
+    if (verbose) {
+        printf("timer_stress periodic: %d workers, %d iterations, %d callbacks, %d fired after "
+               "cancel, %d requeued, %d callbacks on poison\n",
+               workers, st->iterations, st->callbacks, st->late, st->requeued, bad_callbacks);
+    }
+
+out:
+    free(threads);
+    free(st);
+    return r;
+}
+
+struct stress_test {
+    const char *name;
+    struct stress_report (*run)(lk_time_t duration, bool verbose);
+};
+
+static const struct stress_test stress_tests[] = {
+    { "wait", stress_timed_waits },
+    { "sleep", stress_sleep },
+    { "poison", stress_poison },
+    { "periodic", stress_periodic },
+};
+
+static bool stress_have_two_cpus(void) {
+    struct stress_cpus cpus;
+    stress_get_cpus(&cpus);
+    return cpus.count >= 2;
+}
+
+static bool stress_ut(const char *name) {
+    BEGIN_TEST;
+
+    if (!stress_have_two_cpus()) {
+        unittest_printf("only one CPU is active; skipping\n");
+        END_TEST;
+    }
+    for (size_t i = 0; i < countof(stress_tests); i++) {
+        if (strcmp(stress_tests[i].name, name) == 0) {
+            const struct stress_report r = stress_tests[i].run(STRESS_UT_MS, false);
+            EXPECT_TRUE(r.iterations > 0, "no iterations completed");
+            EXPECT_EQ(0, r.failures, "failures");
+        }
+    }
+
+    END_TEST;
+}
+
+static int cmd_timer_stress(int argc, const console_cmd_args *argv) {
+    const lk_time_t seconds = argc > 1 ? argv[1].u : 10;
+    const char *only = argc > 2 ? argv[2].str : NULL;
+
+    if (!stress_have_two_cpus()) {
+        printf("timer_stress needs at least two active cpus\n");
+        return ERR_NOT_SUPPORTED;
+    }
+
+    int failures = 0;
+    for (size_t i = 0; i < countof(stress_tests); i++) {
+        if (only && strcmp(stress_tests[i].name, only) != 0) {
+            continue;
+        }
+        struct stress_cpus cpus;
+        stress_get_cpus(&cpus);
+        printf("timer_stress %s: running for %u seconds on %u cpus\n", stress_tests[i].name,
+               (uint)seconds, cpus.count);
+        const struct stress_report r = stress_tests[i].run(seconds * 1000, true);
+        if (r.iterations == 0) {
+            printf("timer_stress %s: no iterations completed\n", stress_tests[i].name);
+            failures++;
+        }
+        failures += r.failures;
+    }
+
+    printf("timer_stress: %s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);
+    return failures ? ERR_GENERIC : NO_ERROR;
+}
+
+STATIC_COMMAND_START
+STATIC_COMMAND("timer_stress",
+               "cross cpu timer stress: timer_stress [seconds per test] [wait|sleep|poison|periodic]",
+               &cmd_timer_stress)
+STATIC_COMMAND_END(timer_stress);
+#endif // WITH_SMP
+
+static bool test_timer_stress_timed_waits(void) {
+#if WITH_SMP
+    return stress_ut("wait");
+#else
+    return true;
+#endif
+}
+
+static bool test_timer_stress_sleep(void) {
+#if WITH_SMP
+    return stress_ut("sleep");
+#else
+    return true;
+#endif
+}
+
+static bool test_timer_stress_heap_poison(void) {
+#if WITH_SMP
+    return stress_ut("poison");
+#else
+    return true;
+#endif
+}
+
+static bool test_timer_stress_periodic_cancel(void) {
+#if WITH_SMP
+    return stress_ut("periodic");
+#else
+    return true;
+#endif
+}
+
 BEGIN_TEST_CASE(timer_tests)
 RUN_TEST(test_timer_cancel_waits_for_callback);
 RUN_TEST(test_timer_trylock_or_cancel);
+RUN_TEST(test_timer_stress_timed_waits);
+RUN_TEST(test_timer_stress_sleep);
+RUN_TEST(test_timer_stress_heap_poison);
+RUN_TEST(test_timer_stress_periodic_cancel);
 END_TEST_CASE(timer_tests)
