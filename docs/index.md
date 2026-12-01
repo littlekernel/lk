@@ -20,6 +20,8 @@ documents in the tree.
 - [VMM Overview](vmm_overview.md) - boot mappings and the boot allocator, the PMM, address
   spaces, the arch MMU contract, and user address spaces
 - [Intrusive Lists](list.md) - `lk/list.h` and its C++ wrapper in `lib/lktl`
+- [Atomics](atomics.md) - `_Atomic` in C, `std::atomic` in C++, headers shared between the two,
+  memory orders, and cores without atomic instructions
 - [Filesystem Layer](fs.md) - the mount namespace, the vnode interface, and how to write a
   filesystem
 - [Source Tree Structure](source_tree_structure.md) - what lives where in the repository
