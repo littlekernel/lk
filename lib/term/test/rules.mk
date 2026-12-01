@@ -4,6 +4,7 @@ MODULE := $(LOCAL_DIR)
 
 MODULE_SRCS += \
 	$(LOCAL_DIR)/keys_tests.c \
+	$(LOCAL_DIR)/lineedit_tests.c \
 	$(LOCAL_DIR)/out_tests.c \
 	$(LOCAL_DIR)/parser_tests.c
 
