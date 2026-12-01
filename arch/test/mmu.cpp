@@ -8,6 +8,7 @@
 #if ARCH_HAS_MMU
 
 #include <arch/mmu.h>
+#include <atomic>
 
 #include <lk/cpp.h>
 #include <lk/debug.h>
@@ -447,7 +448,7 @@ struct shootdown_args {
     vmm_aspace_t *aspace;
     vaddr_t va;
     event_t loaded;
-    volatile int phase;   // 0: hold off, 1: read again and finish
+    std::atomic<int> phase; // 0: hold off, 1: read again and finish
     volatile int first;
     volatile int second;
 };
@@ -460,7 +461,7 @@ static int shootdown_thread(void *arg) {
     event_signal(&args->loaded, true);
 
     // keep the aspace loaded, and the translation cached, without touching va
-    while (__atomic_load_n(&args->phase, __ATOMIC_ACQUIRE) == 0) {
+    while (args->phase.load(std::memory_order_acquire) == 0) {
         arch_spinloop_pause();
     }
     args->second = read_user(args->va);
@@ -513,7 +514,7 @@ bool smp_shootdown() {
     ASSERT_NONNULL(p2, "map second page");
     auto p2_cleanup = lk::make_auto_call([&]() { pmm_free_page(p2); });
 
-    __atomic_store_n(&args.phase, 1, __ATOMIC_RELEASE);
+    args.phase.store(1, std::memory_order_release);
     int retcode = -1;
     EXPECT_EQ(NO_ERROR, thread_join(t, &retcode, 5000), "join");
     EXPECT_EQ(0x22, args.second, "other cpu saw the new page, not its cached translation");
@@ -527,7 +528,7 @@ bool smp_shootdown() {
 struct busy_aspace_args {
     vmm_aspace_t *aspace;
     event_t loaded;
-    volatile int release;
+    std::atomic<int> release;
 };
 
 static int busy_aspace_thread(void *arg) {
@@ -535,7 +536,7 @@ static int busy_aspace_thread(void *arg) {
 
     vmm_set_active_aspace(args->aspace);
     event_signal(&args->loaded, true);
-    while (!__atomic_load_n(&args->release, __ATOMIC_ACQUIRE)) {
+    while (!args->release.load(std::memory_order_acquire)) {
         arch_spinloop_pause();
     }
     vmm_set_active_aspace(nullptr);
@@ -584,7 +585,7 @@ bool free_active_aspace() {
             unittest_printf(" (arch does not track loaded cpus)");
         }
 
-        __atomic_store_n(&args.release, 1, __ATOMIC_RELEASE);
+        args.release.store(1, std::memory_order_release);
         int retcode = -1;
         EXPECT_EQ(NO_ERROR, thread_join(t, &retcode, 5000), "join");
         EXPECT_EQ(0, retcode, "thread return");
