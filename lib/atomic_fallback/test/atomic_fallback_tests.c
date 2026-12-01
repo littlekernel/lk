@@ -41,6 +41,10 @@ DECLARE_WIDTH(4, uint32_t)
 
 #undef DECLARE_WIDTH
 
+#if !defined(__clang__)
+bool __atomic_test_and_set(volatile void *ptr, int memorder);
+#endif
+
 /*
  * One test body per width. The values are chosen to stay inside a byte so the
  * same expectations hold for all three.
@@ -147,9 +151,28 @@ static bool atomic_fallback_neighbors(void) {
     END_TEST;
 }
 
+#if !defined(__clang__)
+static bool atomic_fallback_test_and_set(void) {
+    BEGIN_TEST;
+
+    uint8_t flag[3] = { 0xaa, 0, 0xbb };
+    bool (*volatile test_and_set)(volatile void *, int) = __atomic_test_and_set;
+    EXPECT_FALSE(test_and_set(&flag[1], __ATOMIC_ACQUIRE), "");
+    EXPECT_TRUE(test_and_set(&flag[1], __ATOMIC_ACQUIRE), "");
+    EXPECT_NE(0U, flag[1], "");
+    EXPECT_EQ(0xaaU, flag[0], "");
+    EXPECT_EQ(0xbbU, flag[2], "");
+
+    END_TEST;
+}
+#endif
+
 BEGIN_TEST_CASE(atomic_fallback_tests)
 RUN_TEST(atomic_fallback_1)
 RUN_TEST(atomic_fallback_2)
 RUN_TEST(atomic_fallback_4)
 RUN_TEST(atomic_fallback_neighbors)
+#if !defined(__clang__)
+RUN_TEST(atomic_fallback_test_and_set)
+#endif
 END_TEST_CASE(atomic_fallback_tests)

@@ -123,3 +123,19 @@ ATOMIC_FALLBACK_WIDTH(4, uint32_t)
 
 #undef ATOMIC_FALLBACK_WIDTH
 #undef ATOMIC_FALLBACK_RMW
+
+/*
+ * atomic_flag's test_and_set. gcc calls this; clang calls __atomic_exchange_1
+ * instead and refuses a definition of its builtin.
+ */
+#if !defined(__clang__)
+bool __atomic_test_and_set(volatile void *ptr, int memorder);
+bool __atomic_test_and_set(volatile void *ptr, int memorder) {
+    volatile uint8_t *p = (volatile uint8_t *)ptr;
+    arch_interrupt_saved_state_t state = arch_interrupt_save();
+    bool old = *p != 0;
+    *p = 1;
+    arch_interrupt_restore(state);
+    return old;
+}
+#endif
