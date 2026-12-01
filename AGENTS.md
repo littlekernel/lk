@@ -565,6 +565,9 @@ any text. See `docs/backtrace.md`.
 - `lib/libc/` - Minimal C library (string, stdio, stdlib basics)
 - `lib/libcpp/` - Freestanding subset of the C++ standard library (headers in `lib/libcpp/include/`)
 - `lib/lktl/` - LK's own C++ library, header only, namespace `lk` (headers in `lib/lktl/include/lktl/`)
+- `lib/term/` - terminal support: key decoding, escape sequence output and a line editor for
+  full-screen console programs (`app/irc`), and the VT100 emulator the pc VGA and framebuffer
+  consoles draw through (`docs/term.md`)
 - `top/` - Top level module in the system. Contains the kernel's lk_main() system init routines.
    Also contains top level lk/ include headers.
 
