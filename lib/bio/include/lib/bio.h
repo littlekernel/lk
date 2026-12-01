@@ -29,6 +29,7 @@
 
 #include <assert.h>
 #include <lk/list.h>
+#include <stdatomic.h>
 #include <sys/types.h>
 
 __BEGIN_CDECLS
@@ -65,7 +66,7 @@ typedef struct bio_erase_geometry_info {
 // read-only to users; access the device via the provided API functions.
 typedef struct bdev {
     struct list_node node;
-    volatile int ref; // internal reference count, managed by BIO layer
+    _Atomic(int) ref; // internal reference count, managed by BIO layer
 
     // Informational properties
     char *name;       // device name (stable, unique in the namespace)

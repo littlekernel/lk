@@ -7,7 +7,6 @@
  */
 #include <lib/bio.h>
 
-#include <arch/atomic.h>
 #include <assert.h>
 #include <kernel/mutex.h>
 #include <lk/debug.h>
@@ -281,15 +280,19 @@ static ssize_t bio_default_write_block(struct bdev *dev, const void *buf, bnum_t
     return ERR_NOT_SUPPORTED;
 }
 
+static int bdev_refs(const bdev_t *dev) {
+    return atomic_load_explicit(&dev->ref, memory_order_relaxed);
+}
+
 static void bdev_inc_ref(bdev_t *dev) {
-    LTRACEF("Add ref \"%s\" %d -> %d\n", dev->name, dev->ref, dev->ref + 1);
-    atomic_add(&dev->ref, 1);
+    __UNUSED int oldval = atomic_fetch_add_explicit(&dev->ref, 1, memory_order_relaxed);
+    LTRACEF("Add ref \"%s\" %d -> %d\n", dev->name, oldval, oldval + 1);
 }
 
 static void bdev_dec_ref(bdev_t *dev) {
-    int oldval = atomic_add(&dev->ref, -1);
+    int oldval = atomic_fetch_sub_explicit(&dev->ref, 1, memory_order_relaxed);
 
-    LTRACEF("Dec ref \"%s\" %d -> %d\n", dev->name, oldval, dev->ref);
+    LTRACEF("Dec ref \"%s\" %d -> %d\n", dev->name, oldval, oldval - 1);
 
     if (oldval == 1) {
         // last ref, remove it
@@ -351,7 +354,7 @@ bdev_t *bio_open(const char *name) {
     bdev_t *entry;
     mutex_acquire(&bdevs.lock);
     list_for_every_entry(&bdevs.list, entry, bdev_t, node) {
-        DEBUG_ASSERT(entry->ref > 0);
+        DEBUG_ASSERT(bdev_refs(entry) > 0);
         if (!strcmp(entry->name, name)) {
             bdev = entry;
             bdev_inc_ref(bdev);
@@ -372,7 +375,7 @@ void bio_close(bdev_t *dev) {
 ssize_t bio_read(bdev_t *dev, void *buf, off_t offset, size_t len) {
     LTRACEF("dev '%s', buf %p, offset %lld, len %zd\n", dev->name, buf, offset, len);
 
-    DEBUG_ASSERT(dev && dev->ref > 0);
+    DEBUG_ASSERT(dev && bdev_refs(dev) > 0);
     DEBUG_ASSERT(buf);
 
     /* range check */
@@ -389,7 +392,7 @@ status_t bio_read_async(bdev_t *dev, void *buf, off_t offset, size_t len,
     LTRACEF("dev '%s', buf %p, offset %lld, len %zd\n", dev->name, buf, offset,
             len);
 
-    DEBUG_ASSERT(dev && dev->ref > 0);
+    DEBUG_ASSERT(dev && bdev_refs(dev) > 0);
     DEBUG_ASSERT(buf);
     if (dev->read_async == NULL) {
         return ERR_NOT_SUPPORTED;
@@ -409,7 +412,7 @@ status_t bio_write_async(bdev_t *dev, const void *buf, off_t offset, size_t len,
     LTRACEF("dev '%s', buf %p, offset %lld, len %zd\n", dev->name, buf, offset,
             len);
 
-    DEBUG_ASSERT(dev && dev->ref > 0);
+    DEBUG_ASSERT(dev && bdev_refs(dev) > 0);
     DEBUG_ASSERT(buf);
     if (dev->write_async == NULL) {
         return ERR_NOT_SUPPORTED;
@@ -427,7 +430,7 @@ status_t bio_write_async(bdev_t *dev, const void *buf, off_t offset, size_t len,
 ssize_t bio_read_block(bdev_t *dev, void *buf, bnum_t block, uint count) {
     LTRACEF("dev '%s', buf %p, block %d, count %u\n", dev->name, buf, block, count);
 
-    DEBUG_ASSERT(dev && dev->ref > 0);
+    DEBUG_ASSERT(dev && bdev_refs(dev) > 0);
     DEBUG_ASSERT(buf);
 
     /* range check */
@@ -442,7 +445,7 @@ ssize_t bio_read_block(bdev_t *dev, void *buf, bnum_t block, uint count) {
 ssize_t bio_write(bdev_t *dev, const void *buf, off_t offset, size_t len) {
     LTRACEF("dev '%s', buf %p, offset %lld, len %zd\n", dev->name, buf, offset, len);
 
-    DEBUG_ASSERT(dev && dev->ref > 0);
+    DEBUG_ASSERT(dev && bdev_refs(dev) > 0);
     DEBUG_ASSERT(buf);
 
     /* range check */
@@ -457,7 +460,7 @@ ssize_t bio_write(bdev_t *dev, const void *buf, off_t offset, size_t len) {
 ssize_t bio_write_block(bdev_t *dev, const void *buf, bnum_t block, uint count) {
     LTRACEF("dev '%s', buf %p, block %d, count %u\n", dev->name, buf, block, count);
 
-    DEBUG_ASSERT(dev && dev->ref > 0);
+    DEBUG_ASSERT(dev && bdev_refs(dev) > 0);
     DEBUG_ASSERT(buf);
 
     /* range check */
@@ -472,7 +475,7 @@ ssize_t bio_write_block(bdev_t *dev, const void *buf, bnum_t block, uint count) 
 ssize_t bio_erase(bdev_t *dev, off_t offset, size_t len) {
     LTRACEF("dev '%s', offset %lld, len %zd\n", dev->name, offset, len);
 
-    DEBUG_ASSERT(dev && dev->ref > 0);
+    DEBUG_ASSERT(dev && bdev_refs(dev) > 0);
 
     /* range check */
     len = bio_trim_range(dev, offset, len);
@@ -486,7 +489,7 @@ ssize_t bio_erase(bdev_t *dev, off_t offset, size_t len) {
 int bio_ioctl(bdev_t *dev, int request, void *argp) {
     LTRACEF("dev '%s', request %08x, argp %p\n", dev->name, request, argp);
 
-    DEBUG_ASSERT(dev && dev->ref > 0);
+    DEBUG_ASSERT(dev && bdev_refs(dev) > 0);
 
     if (dev->ioctl == NULL) {
         return ERR_NOT_SUPPORTED;
@@ -517,7 +520,7 @@ void bio_initialize_bdev(bdev_t *dev,
     dev->geometry_count = geometry_count;
     dev->geometry = geometry;
     dev->erase_byte = 0;
-    dev->ref = 0;
+    atomic_init(&dev->ref, 0);
     dev->flags = flags;
 
 #if DEBUG
@@ -622,7 +625,7 @@ void bio_dump_devices(void) {
         DEBUG_ASSERT(entry->name);
 
         printf("\t%s, size %lld, bsize %zd, ref %d",
-               entry->name, entry->total_size, entry->block_size, entry->ref);
+               entry->name, entry->total_size, entry->block_size, bdev_refs(entry));
 
         if (!entry->geometry_count || !entry->geometry) {
             printf(" (no erase geometry)");

@@ -5,6 +5,7 @@
 #include <lib/unittest.h>
 #include <lk/compiler.h>
 #include <lk/err.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <uefi/gbl_efi_common.h>
@@ -169,8 +170,10 @@ bool run_payload() {
   EXPECT_EQ(0, load_pe_blockdev(image.name), "a second run");
   EXPECT_EQ(before, free_pages(), "the run leaked PMM pages");
   EXPECT_EQ(2u, g_erase_record.calls, "second run erased once");
-  EXPECT_EQ(1, image.ref, "the loader leaked a BIO reference");
-  EXPECT_EQ(1, disk.ref, "block I/O leaked a BIO reference");
+  EXPECT_EQ(1, atomic_load_explicit(&image.ref, memory_order_relaxed),
+            "the loader leaked a BIO reference");
+  EXPECT_EQ(1, atomic_load_explicit(&disk.ref, memory_order_relaxed),
+            "block I/O leaked a BIO reference");
 
   END_TEST;
 }

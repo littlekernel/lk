@@ -7,6 +7,7 @@
  */
 #pragma once
 
+#include <stdatomic.h>
 #include <sys/types.h>
 #include <lk/list.h>
 #include <lk/compiler.h>
@@ -66,7 +67,7 @@ typedef struct pktbuf {
     paddr_t phys_base;
     struct list_node list;
     u32 flags;
-    int ref;                // reference count, adjusted atomically
+    _Atomic(int) ref;       // reference count
     u32 seq;                // per-layer scratch (e.g. TCP sequence number)
     struct netif *netif;    // receiving interface, set by the stack input queue
     pktbuf_free_callback cb;
@@ -123,6 +124,11 @@ void pktbuf_ref(pktbuf_t *p);
 // drop a reference; when the last reference is dropped the buffer free
 // callback runs and the header returns to the pool
 void pktbuf_free(pktbuf_t *p, bool reschedule);
+
+// the current reference count, a relaxed snapshot
+static inline int pktbuf_refs(const pktbuf_t *p) {
+    return atomic_load_explicit(&p->ref, memory_order_relaxed);
+}
 
 // extend buffer by sz bytes, copied from data
 void pktbuf_append_data(pktbuf_t *p, const void *data, size_t sz);

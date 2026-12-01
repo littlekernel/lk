@@ -157,14 +157,14 @@ static bool refcount_test(void) {
     pktbuf_t *p = pktbuf_alloc_empty();
     ASSERT_NONNULL(p, "");
     pktbuf_add_buffer(p, buf, sizeof(buf), 32, 0, counting_free_cb, &count);
-    EXPECT_EQ(1, p->ref, "");
+    EXPECT_EQ(1, pktbuf_refs(p), "");
 
     pktbuf_ref(p);
-    EXPECT_EQ(2, p->ref, "");
+    EXPECT_EQ(2, pktbuf_refs(p), "");
 
     pktbuf_free(p, false);
     EXPECT_EQ(0, count, "callback must not run while a reference is outstanding");
-    EXPECT_EQ(1, p->ref, "");
+    EXPECT_EQ(1, pktbuf_refs(p), "");
 
     pktbuf_free(p, false);
     EXPECT_EQ(1, count, "callback must run exactly once on the last free");

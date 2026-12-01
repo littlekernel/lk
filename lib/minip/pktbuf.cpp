@@ -7,7 +7,6 @@
  * https://opensource.org/licenses/MIT
  */
 
-#include <arch/atomic.h>
 #include <assert.h>
 #include <lk/debug.h>
 #include <lk/trace.h>
@@ -243,7 +242,7 @@ static pktbuf_t *pktbuf_alloc_common(void) {
     }
 
     memset(p, 0, sizeof(pktbuf_t));
-    p->ref = 1;
+    atomic_init(&p->ref, 1);
     pktbuf_add_buffer(p, (u8 *)buf, PKTBUF_SIZE, PKTBUF_MAX_HDR, 0, free_pktbuf_buf_cb, NULL);
     return p;
 }
@@ -291,7 +290,7 @@ pktbuf_t *pktbuf_alloc_empty(void) {
     }
 
     memset(p, 0, sizeof(pktbuf_t));
-    p->ref = 1;
+    atomic_init(&p->ref, 1);
     p->flags = PKTBUF_FLAG_EOF;
     return p;
 }
@@ -308,14 +307,14 @@ void pktbuf_reset(pktbuf_t *p, uint32_t header_sz) {
 void pktbuf_ref(pktbuf_t *p) {
     DEBUG_ASSERT(p);
 
-    __UNUSED int oldval = atomic_add(&p->ref, 1);
+    __UNUSED int oldval = atomic_fetch_add_explicit(&p->ref, 1, memory_order_relaxed);
     DEBUG_ASSERT(oldval > 0);
 }
 
 void pktbuf_free(pktbuf_t *p, bool reschedule) {
     DEBUG_ASSERT(p);
 
-    int oldval = atomic_add(&p->ref, -1);
+    int oldval = atomic_fetch_sub_explicit(&p->ref, 1, memory_order_relaxed);
     DEBUG_ASSERT(oldval > 0);
     if (oldval != 1) {
         /* other references remain; p may already be gone, do not touch it */
@@ -383,7 +382,7 @@ void pktbuf_consume_tail(pktbuf_t *p, size_t sz) {
 
 void pktbuf_dump(pktbuf_t *p) {
     printf("pktbuf data %p, buffer %p, dlen %u, data offset %lu, ref %d, phys_base %p\n", p->data,
-           p->buffer, p->dlen, (uintptr_t)p->data - (uintptr_t)p->buffer, p->ref,
+           p->buffer, p->dlen, (uintptr_t)p->data - (uintptr_t)p->buffer, pktbuf_refs(p),
            (void *)p->phys_base);
 }
 
