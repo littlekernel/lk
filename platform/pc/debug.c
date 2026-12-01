@@ -288,10 +288,14 @@ void platform_dputc(char c) {
 
 int platform_dgetc(char *c, bool wait) {
     // whoever reads input is looking at the cursor
-    if (!fb_console_present() && vga_console_present()) {
+    if (fb_console_present() || vga_console_present()) {
         arch_interrupt_saved_state_t state = arch_interrupt_save();
         const bool acquired = console_lock_acquire();
-        vga_console_sync_cursor();
+        if (fb_console_present()) {
+            fb_console_sync_cursor();
+        } else {
+            vga_console_sync_cursor();
+        }
         console_lock_release(acquired);
         arch_interrupt_restore(state);
     }
@@ -315,6 +319,7 @@ static void panic_uart_putc(char c) {
 static void panic_screen_putc(char c) {
     if (fb_console_present()) {
         fb_console_dputc(c);
+        fb_console_sync_cursor();
     } else if (vga_console_present()) {
         vga_console_putc(c);
         vga_console_sync_cursor();

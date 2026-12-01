@@ -7,6 +7,7 @@
 #include <dev/display.h>
 #include <inttypes.h>
 #include <kernel/vm.h>
+#include <lib/term/attr.h>
 #include <lk/debug.h>
 #include <lk/err.h>
 #include <lk/trace.h>
@@ -15,43 +16,52 @@
 #include <platform/pc/font9x16.h>
 #include <string.h>
 
+/*
+ * Text console on a 32bpp linear framebuffer (multiboot or UEFI GOP), 9x16 cells.
+ *
+ * Everything is drawn into a back buffer in RAM and the changed rectangle copied out, since
+ * reading the framebuffer is slow. The cursor is drawn on the framebuffer only, by inverting
+ * its cell, so the back buffer never holds it: any copy over the cell erases it, and it is
+ * drawn again when the cursor is placed or the console is read.
+ *
+ * The drawing operations (put, fill, scroll, cursor) take coordinates already in range and
+ * attributes in lib/term's form, resolved to concrete colours.
+ */
+
 #define DRAW_TEST_PATTERN 0
 
 #define FONT_WIDTH  9
 #define FONT_HEIGHT 16
+#define FONT_GLYPHS 128
+#define TAB_WIDTH   8
 
 static uint32_t display_w, display_h, display_p;
 static void *display_fb;
 static void *display_fb_region;
 static bool display_initialized = false;
-static uint32_t foreground_color = 0x00FFFFFF;
-static uint32_t background_color = 0x00000000;
 
-/* Double buffering for improved scroll performance */
 static void *display_backbuffer = NULL;
-
-static unsigned int curr_x;
-static unsigned int curr_y;
 
 static unsigned int console_cols;
 static unsigned int console_rows;
 
-static struct {
-    unsigned int x1, y1, x2, y2;
-} view_window;
+static unsigned int curr_x;
+static unsigned int curr_y;
 
-/* Helper to get the current framebuffer pointer (real FB or backbuffer) */
-static inline void *get_framebuffer_ptr(void) {
-    return display_backbuffer;
-}
+// where the cursor is drawn on the framebuffer, if it is
+static bool cursor_shown;
+static unsigned int cursor_x, cursor_y;
+static bool cursor_visible = true;
+// characters were printed since the cursor was placed
+static bool cursor_dirty;
 
-static void place(unsigned int x, unsigned int y);
-static void clear_char(unsigned int x, unsigned int y);
-static void clear(void);
-static void window(unsigned int x1, unsigned int y1, unsigned int x2, unsigned int y2);
-static void scroll(void);
-static void draw_char(unsigned int x, unsigned int y, char c, uint32_t fg_color,
-                      uint32_t bg_color);
+static const term_attr_t default_attr = TERM_ATTR(TERM_COLOR_WHITE, TERM_COLOR_BLACK, 0);
+
+// the 16 ANSI colours, 0x00RRGGBB, as the VGA text palette draws them
+static const uint32_t palette[16] = {
+    0x000000, 0xaa0000, 0x00aa00, 0xaa5500, 0x0000aa, 0xaa00aa, 0x00aaaa, 0xaaaaaa,
+    0x555555, 0xff5555, 0x55ff55, 0xffff55, 0x5555ff, 0xff55ff, 0x55ffff, 0xffffff,
+};
 
 static struct fb_console_boot_info pending_boot_info;
 static bool have_pending_boot_info = false;
@@ -65,24 +75,118 @@ static void fb_console_stage_boot_info(const struct fb_console_boot_info *boot_i
     have_pending_boot_info = true;
 }
 
-/**
- * Flush the backbuffer to the real framebuffer.
- * Only copies the specified region (for efficiency).
- */
-static void flush_backbuffer_region(unsigned int start_y, unsigned int end_y) {
-    size_t start_offset = (size_t)start_y * (size_t)display_p;
-    uint8_t *src = (uint8_t *)display_backbuffer + start_offset;
-    uint8_t *dst = (uint8_t *)display_fb + start_offset;
-    size_t bytes = (size_t)(end_y - start_y) * (size_t)display_p;
-
-    memcpy(dst, src, bytes);
+static uint32_t *pixel_at(void *buf, unsigned int px, unsigned int py) {
+    return (uint32_t *)((uint8_t *)buf + (size_t)py * display_p + (size_t)px * 4u);
 }
 
-/**
- * Flush entire backbuffer to real framebuffer.
- */
-static void flush_backbuffer_full(void) {
-    memcpy(display_fb, display_backbuffer, (size_t)display_h * (size_t)display_p);
+// copy the cells [x, x + w) of rows [y, y + h) from the back buffer to the framebuffer
+static void flush_cells(unsigned int x, unsigned int y, unsigned int w, unsigned int h) {
+    const size_t bytes = (size_t)w * FONT_WIDTH * 4u;
+    for (unsigned int py = y * FONT_HEIGHT; py < (y + h) * FONT_HEIGHT; py++) {
+        memcpy(pixel_at(display_fb, x * FONT_WIDTH, py),
+               pixel_at(display_backbuffer, x * FONT_WIDTH, py), bytes);
+    }
+    if (cursor_shown && cursor_x >= x && cursor_x < x + w && cursor_y >= y && cursor_y < y + h) {
+        cursor_shown = false;
+    }
+}
+
+// whole pixel rows, for scrolling: the copy is one block per row range
+static void flush_rows(unsigned int y, unsigned int h) {
+    memcpy(pixel_at(display_fb, 0, y * FONT_HEIGHT),
+           pixel_at(display_backbuffer, 0, y * FONT_HEIGHT), (size_t)h * FONT_HEIGHT * display_p);
+    if (cursor_shown && cursor_y >= y && cursor_y < y + h) {
+        cursor_shown = false;
+    }
+}
+
+static void cursor_hide(void) {
+    if (cursor_shown) {
+        flush_cells(cursor_x, cursor_y, 1, 1);
+    }
+}
+
+static void cursor_draw(void) {
+    cursor_hide();
+    if (!cursor_visible) {
+        return;
+    }
+    for (unsigned int py = curr_y * FONT_HEIGHT; py < (curr_y + 1) * FONT_HEIGHT; py++) {
+        uint32_t *p = pixel_at(display_fb, curr_x * FONT_WIDTH, py);
+        for (unsigned int i = 0; i < FONT_WIDTH; i++) {
+            p[i] ^= 0x00ffffff;
+        }
+    }
+    cursor_shown = true;
+    cursor_x = curr_x;
+    cursor_y = curr_y;
+    cursor_dirty = false;
+}
+
+static void put(unsigned int x, unsigned int y, uint8_t ch, term_attr_t attr) {
+    const uint32_t fg = palette[term_attr_fg(attr) & 15];
+    const uint32_t bg = palette[term_attr_bg(attr) & 15];
+    const bool underline = term_attr_flags(attr) & TERM_ATTR_UNDERLINE;
+    const uint16_t *bitmap = &font_9x16[(size_t)(ch < FONT_GLYPHS ? ch : '?') * FONT_HEIGHT];
+
+    for (unsigned int row = 0; row < FONT_HEIGHT; row++) {
+        const unsigned int bits = (underline && row == FONT_HEIGHT - 2) ? 0x1ff : bitmap[row];
+        uint32_t *p = pixel_at(display_backbuffer, x * FONT_WIDTH, y * FONT_HEIGHT + row);
+        for (unsigned int col = 0; col < FONT_WIDTH; col++) {
+            p[col] = (bits & (1u << col)) ? fg : bg;
+        }
+    }
+    flush_cells(x, y, 1, 1);
+    cursor_dirty = true;
+}
+
+static void fill(unsigned int x, unsigned int y, unsigned int w, unsigned int h, term_attr_t attr) {
+    const uint32_t bg = palette[term_attr_bg(attr) & 15];
+    for (unsigned int py = y * FONT_HEIGHT; py < (y + h) * FONT_HEIGHT; py++) {
+        uint32_t *p = pixel_at(display_backbuffer, x * FONT_WIDTH, py);
+        for (unsigned int i = 0; i < w * FONT_WIDTH; i++) {
+            p[i] = bg;
+        }
+    }
+    flush_cells(x, y, w, h);
+}
+
+// rows top through bottom up by n, down for n < 0
+static void scroll(unsigned int top, unsigned int bottom, int n, term_attr_t attr) {
+    const unsigned int rows = bottom - top + 1;
+    const unsigned int shift = (unsigned int)(n > 0 ? n : -n);
+    const size_t row_bytes = (size_t)FONT_HEIGHT * display_p;
+    uint8_t *base = (uint8_t *)pixel_at(display_backbuffer, 0, top * FONT_HEIGHT);
+    if (n > 0) {
+        memmove(base, base + shift * row_bytes, (rows - shift) * row_bytes);
+    } else {
+        memmove(base + shift * row_bytes, base, (rows - shift) * row_bytes);
+    }
+    // the exposed rows, without flushing them twice
+    const uint32_t bg = palette[term_attr_bg(attr) & 15];
+    const unsigned int first = n > 0 ? bottom + 1 - shift : top;
+    for (unsigned int py = first * FONT_HEIGHT; py < (first + shift) * FONT_HEIGHT; py++) {
+        uint32_t *p = pixel_at(display_backbuffer, 0, py);
+        for (unsigned int i = 0; i < console_cols * FONT_WIDTH; i++) {
+            p[i] = bg;
+        }
+    }
+    flush_rows(top, rows);
+}
+
+static void cursor(unsigned int x, unsigned int y, bool visible) {
+    curr_x = x;
+    curr_y = y;
+    cursor_visible = visible;
+    cursor_draw();
+}
+
+static void newline(void) {
+    if (curr_y == console_rows - 1) {
+        scroll(0, console_rows - 1, 1, default_attr);
+    } else {
+        curr_y++;
+    }
 }
 
 static void fb_console_init_common(const struct fb_console_boot_info *boot_info) {
@@ -109,8 +213,7 @@ static void fb_console_init_common(const struct fb_console_boot_info *boot_info)
     size_t fb_map_size = PAGE_ALIGN((size_t)fb_size + fb_map_offset);
 
     status_t status = vmm_alloc_physical(vmm_get_kernel_aspace(), "display_fb", fb_map_size,
-                                         &display_fb_region, 0, fb_map_base,
-                                         0, /* vmm_flags */
+                                         &display_fb_region, 0, fb_map_base, 0, /* vmm_flags */
                                          ARCH_MMU_FLAG_PERM_READ | ARCH_MMU_FLAG_PERM_WRITE);
     if (status != NO_ERROR) {
         TRACEF("Failed to map framebuffer at %#" PRIx64 " (size %#zx): %d\n",
@@ -124,27 +227,12 @@ static void fb_console_init_common(const struct fb_console_boot_info *boot_info)
     display_p = boot_info->framebuffer_pitch;
 
     if (display_w < FONT_WIDTH || display_h < FONT_HEIGHT || display_p == 0) {
-        TRACEF("Invalid framebuffer geometry: %ux%u pitch %u\n", display_w, display_h,
-               display_p);
+        TRACEF("Invalid framebuffer geometry: %ux%u pitch %u\n", display_w, display_h, display_p);
         return;
     }
-
-    // foreground_color = ((1 << framebuffer->framebuffer_blue_mask_size) - 1) <<
-    // framebuffer->framebuffer_blue_field_position;
 
     console_cols = display_w / FONT_WIDTH;
     console_rows = display_h / FONT_HEIGHT;
-
-    view_window.x1 = 0;
-    view_window.y1 = 0;
-    if (console_cols == 0 || console_rows == 0) {
-        TRACEF("Framebuffer too small for %ux%u font: %ux%u\n", FONT_WIDTH, FONT_HEIGHT,
-               display_w, display_h);
-        return;
-    }
-
-    view_window.x2 = console_cols - 1;
-    view_window.y2 = console_rows - 1;
 
     /* Configure MTRR for the framebuffer to improve write throughput. */
     uint64_t fb_mtrr_phys_addr = boot_info->framebuffer_addr;
@@ -165,27 +253,25 @@ static void fb_console_init_common(const struct fb_console_boot_info *boot_info)
     /* Allocate backbuffer the same size as the framebuffer using VM system. */
     size_t buffer_size = (size_t)display_h * (size_t)display_p;
     status_t backbuffer_status =
-        vmm_alloc(vmm_get_kernel_aspace(), "display_backbuffer", buffer_size,
-                  &display_backbuffer, 0, /* align_log2: 0 for default alignment */
-                  0,                      /* vmm_flags: 0 for defaults */
+        vmm_alloc(vmm_get_kernel_aspace(), "display_backbuffer", buffer_size, &display_backbuffer,
+                  0, /* align_log2: 0 for default alignment */
+                  0, /* vmm_flags: 0 for defaults */
                   ARCH_MMU_FLAG_PERM_READ | ARCH_MMU_FLAG_PERM_WRITE);
-
-        if (backbuffer_status != NO_ERROR) {
-         TRACEF("ERROR: Failed to allocate backbuffer via VM (%zu bytes): %d\n", buffer_size,
-             backbuffer_status);
-         return;
+    if (backbuffer_status != NO_ERROR) {
+        TRACEF("ERROR: Failed to allocate backbuffer via VM (%zu bytes): %d\n", buffer_size,
+               backbuffer_status);
+        return;
     }
+    TRACEF("Display backbuffer allocated via VM: %p (%zu bytes)\n", display_backbuffer,
+           buffer_size);
 
-        memcpy(display_backbuffer, display_fb, buffer_size);
-        TRACEF("Display backbuffer allocated via VM: %p (%zu bytes)\n", display_backbuffer,
-            buffer_size);
+    // the pixels right of the last column and below the last row stay black
+    memset(display_backbuffer, 0, buffer_size);
+    memcpy(display_fb, display_backbuffer, buffer_size);
+    fill(0, 0, console_cols, console_rows, default_attr);
+    cursor(0, 0, true);
 
-        curr_x = 0;
-        curr_y = 0;
-
-        clear();
-
-        display_initialized = true;
+    display_initialized = true;
 
 #if DRAW_TEST_PATTERN
     gfx_draw_pattern();
@@ -215,121 +301,10 @@ bool fb_console_present(void) {
     return display_initialized;
 }
 
-static void draw_char(unsigned int x, unsigned int y, char c, uint32_t fg_color, uint32_t bg_color) {
-    const uint16_t *bitmap = &font_9x16[(size_t)(unsigned char)c * FONT_HEIGHT];
-    void *fb = get_framebuffer_ptr();
-
-    for (int row = 0; row < FONT_HEIGHT; row++) {
-        unsigned char row_bits = bitmap[row];
-        for (int col = 0; col < FONT_WIDTH; col++) {
-            unsigned int pixel_x = x * FONT_WIDTH + col;
-            unsigned int pixel_y = y * FONT_HEIGHT + row;
-
-            if (pixel_x >= display_w || pixel_y >= display_h) {
-                continue;
-            }
-
-            uint8_t *fb_bytes = (uint8_t *)fb;
-            size_t pixel_offset = (size_t)pixel_y * (size_t)display_p + (size_t)pixel_x * 4u;
-            uint32_t *pixel = (uint32_t *)(fb_bytes + pixel_offset);
-
-            if (row_bits & (1 << col)) {
-                *pixel = fg_color;
-            } else {
-                *pixel = bg_color;
-            }
-        }
+void fb_console_sync_cursor(void) {
+    if (display_initialized && (cursor_dirty || !cursor_shown)) {
+        cursor_draw();
     }
-}
-
-static void clear_char(unsigned int x, unsigned int y) {
-    void *fb = get_framebuffer_ptr();
-    uint8_t *fb_bytes = (uint8_t *)fb;
-
-    for (int row = 0; row < FONT_HEIGHT; row++) {
-        for (int col = 0; col < FONT_WIDTH; col++) {
-            unsigned int pixel_x = x * FONT_WIDTH + col;
-            unsigned int pixel_y = y * FONT_HEIGHT + row;
-
-            if (pixel_x >= display_w || pixel_y >= display_h) {
-                continue;
-            }
-
-            size_t pixel_offset = (size_t)pixel_y * (size_t)display_p + (size_t)pixel_x * 4u;
-            uint32_t *pixel = (uint32_t *)(fb_bytes + pixel_offset);
-            *pixel = background_color;
-        }
-    }
-}
-
-static void place(unsigned int x, unsigned int y) {
-    if (x >= console_cols) {
-        x = console_cols - 1;
-    }
-    if (y >= console_rows) {
-        y = console_rows - 1;
-    }
-
-    curr_x = x;
-    curr_y = y;
-}
-
-static void window(unsigned int x1, unsigned int y1, unsigned int x2, unsigned int y2) {
-    view_window.x1 = x1;
-    view_window.y1 = y1;
-    view_window.x2 = x2;
-    view_window.y2 = y2;
-
-    if (curr_x < x1) {
-        curr_x = x1;
-    }
-    if (curr_x > x2) {
-        curr_x = x2;
-    }
-    if (curr_y < y1) {
-        curr_y = y1;
-    }
-    if (curr_y > y2) {
-        curr_y = y2;
-    }
-}
-
-static void clear(void) {
-    void *fb = get_framebuffer_ptr();
-    uint8_t *fb_bytes = (uint8_t *)fb;
-    memset(fb_bytes, 0, (size_t)display_h * (size_t)display_p);
-}
-
-// Scrolling with double buffering support
-static void scroll(void) {
-    void *fb = get_framebuffer_ptr();
-    uint8_t *fb_bytes = (uint8_t *)fb;
-    unsigned int scroll_pixels = FONT_HEIGHT;
-
-    unsigned int start_y = view_window.y1 * FONT_HEIGHT;
-    unsigned int end_y = (view_window.y2 + 1) * FONT_HEIGHT;
-    unsigned int width_bytes = (view_window.x2 - view_window.x1 + 1) * FONT_WIDTH * 4;
-    unsigned int start_x_bytes = view_window.x1 * FONT_WIDTH * 4;
-
-    size_t region_start_offset = (size_t)start_y * (size_t)display_p + (size_t)start_x_bytes;
-    uint8_t *region_start = fb_bytes + region_start_offset;
-
-    // move
-    memmove(region_start,
-            region_start + (size_t)scroll_pixels * (size_t)display_p,
-            (size_t)(end_y - start_y - scroll_pixels) * (size_t)display_p);
-
-    // cleanup
-    unsigned int clear_start_y = start_y + (end_y - start_y - scroll_pixels);
-    for (unsigned int y = clear_start_y; y < end_y && y < display_h; y++) {
-        size_t line_offset = (size_t)y * (size_t)display_p + (size_t)start_x_bytes;
-        memset(fb_bytes + line_offset, (int)background_color, (size_t)width_bytes);
-    }
-
-    /* Flush the scrolled region to the real framebuffer */
-    flush_backbuffer_region(start_y, end_y);
-
-    curr_y = view_window.y2;
 }
 
 void fb_console_dputc(char c) {
@@ -339,46 +314,30 @@ void fb_console_dputc(char c) {
 
     switch (c) {
         case '\t':
-            curr_x = (curr_x + 8) & ~7; // Move to next tab
-            break;
-
-        case '\r':
-            curr_x = view_window.x1;
-            break;
-
-        case '\n':
-            curr_y++;
-            curr_x = view_window.x1;
-            break;
-
-        case '\b':
-            if (curr_x > view_window.x1) {
-                curr_x--;
-                clear_char(curr_x, curr_y);
-                /* Flush cleared character to framebuffer */
-                unsigned int char_y = curr_y * FONT_HEIGHT;
-                flush_backbuffer_region(char_y, char_y + FONT_HEIGHT);
+            curr_x = (curr_x + TAB_WIDTH) & ~(TAB_WIDTH - 1);
+            if (curr_x >= console_cols) {
+                curr_x = 0;
+                newline();
             }
             break;
-
+        case '\r':
+            curr_x = 0;
+            break;
+        case '\n':
+            newline();
+            break;
+        case '\b':
+            if (curr_x > 0) {
+                curr_x--;
+                put(curr_x, curr_y, ' ', default_attr);
+            }
+            break;
         default:
-            // draw
-            draw_char(curr_x, curr_y, c, foreground_color, background_color);
-            /* Flush drawn character to framebuffer for immediate visual feedback */
-            unsigned int char_y = curr_y * FONT_HEIGHT;
-            flush_backbuffer_region(char_y, char_y + FONT_HEIGHT);
-            curr_x++;
+            put(curr_x, curr_y, (uint8_t)c, default_attr);
+            if (++curr_x == console_cols) {
+                curr_x = 0;
+                newline();
+            }
             break;
     }
-
-    if (curr_x > view_window.x2) {
-        curr_x = view_window.x1;
-        curr_y++;
-    }
-
-    if (curr_y > view_window.y2) {
-        scroll();
-        curr_y = view_window.y2;
-    }
 }
-

@@ -26,4 +26,8 @@ bool fb_console_present(void);
 // Not locked; platform_dputc serializes callers.
 void fb_console_dputc(char c);
 
+// Draw the cursor where output stands. Cursor movements place it at once; printing alone
+// does not, and erases it from the cells it draws over.
+void fb_console_sync_cursor(void);
+
 __END_CDECLS
