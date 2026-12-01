@@ -8,6 +8,7 @@
 #include <kernel/spinlock.h>
 #include <lk/compiler.h>
 #include <lk/list.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <sys/types.h>
@@ -46,13 +47,13 @@ typedef struct timer {
     void *arg;
 
     // Read outside the timer lock, so accessed only through the TIMER_SYNC_* macros in
-    // kernel/timer.c. Plain types rather than _Atomic, which C++ code including this header
-    // cannot use.
+    // kernel/timer.c.
     // cpu running the callback, or TIMER_NO_CPU
-    int active_cpu;
+    _Atomic(int) active_cpu;
     // set by timer_cancel() from outside the callback, cleared by timer_set_*(). While set,
-    // the callback cannot re-arm the timer.
-    bool cancel;
+    // the callback cannot re-arm the timer. An int because 1 byte atomics are not portable
+    // (docs/atomics.md).
+    _Atomic(int) cancel;
 } timer_t;
 
 #define TIMER_NO_CPU (-1)

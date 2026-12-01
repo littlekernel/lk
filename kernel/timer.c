@@ -54,19 +54,19 @@ static struct timer_state timers[SMP_MAX_CPUS];
  * it relaxed, the lock ordering it; read outside it with acquire, pairing with
  * the write so the reader also sees everything done before it.
  */
-#define TIMER_SYNC_STORE(field, val)                         \
-    do {                                                     \
-        DEBUG_ASSERT(spin_lock_held(&timer_lock));           \
-        __atomic_store_n(&(field), (val), __ATOMIC_RELEASE); \
+#define TIMER_SYNC_STORE(field, val)                                      \
+    do {                                                                  \
+        DEBUG_ASSERT(spin_lock_held(&timer_lock));                        \
+        atomic_store_explicit(&(field), (val), memory_order_release);     \
     } while (0)
 
-#define TIMER_SYNC_LOAD_LOCKED(field)                  \
-    ({                                                 \
-        DEBUG_ASSERT(spin_lock_held(&timer_lock));     \
-        __atomic_load_n(&(field), __ATOMIC_RELAXED);   \
+#define TIMER_SYNC_LOAD_LOCKED(field)                                     \
+    ({                                                                    \
+        DEBUG_ASSERT(spin_lock_held(&timer_lock));                        \
+        atomic_load_explicit(&(field), memory_order_relaxed);             \
     })
 
-#define TIMER_SYNC_LOAD_UNLOCKED(field) __atomic_load_n(&(field), __ATOMIC_ACQUIRE)
+#define TIMER_SYNC_LOAD_UNLOCKED(field) atomic_load_explicit(&(field), memory_order_acquire)
 
 static enum handler_return timer_tick(void *arg, lk_time_t now);
 
