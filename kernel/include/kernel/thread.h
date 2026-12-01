@@ -15,8 +15,9 @@
 #include <lk/compiler.h>
 #include <lk/debug.h>
 #include <lk/list.h>
-#include <sys/types.h>
+#include <stdatomic.h>
 #include <stdint.h>
+#include <sys/types.h>
 
 __BEGIN_CDECLS
 
@@ -120,7 +121,7 @@ typedef struct thread {
 #endif
 
     // THREAD_SIGNAL_* latched on the thread, only ever added; set under thread_lock
-    uint32_t signals;
+    _Atomic(uint32_t) signals;
     // blocked in a wait a signal may end (WAIT_QUEUE_INTERRUPTIBLE); under thread_lock
     bool interruptible;
 } thread_t;
@@ -196,7 +197,7 @@ void thread_signal_kill(thread_t *t);
 
 // the signals latched on t
 static inline uint32_t thread_signals(const thread_t *t) {
-    return __atomic_load_n(&t->signals, __ATOMIC_ACQUIRE);
+    return atomic_load_explicit(&t->signals, memory_order_acquire);
 }
 
 // scheduler routines
