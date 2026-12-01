@@ -12,5 +12,7 @@
  * that draw on a local screen. See docs/term.md.
  *
  *   lib/term/parser.h   escape sequence parser shared by input and output
+ *   lib/term/keys.h     key decoder for input from a terminal
  */
+#include <lib/term/keys.h>
 #include <lib/term/parser.h>
