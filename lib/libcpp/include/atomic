@@ -12,16 +12,28 @@
 
 // <atomic> for LK's freestanding C++ standard library subset.
 //
-// std::atomic<T> restricted to always-lock-free integral, enum, and pointer
-// types, implemented directly over the compiler's __atomic builtins. The
-// static_assert on __atomic_always_lock_free is the load-bearing policy: no
-// instantiation can ever generate a libatomic call, so e.g. atomic<uint64_t>
+// std::atomic<T> restricted to integral, enum, and pointer types, implemented
+// directly over the compiler's __atomic builtins. The static_assert on
+// __atomic_always_lock_free is the load-bearing policy: no instantiation can
+// generate a libatomic call that nothing provides, so e.g. atomic<uint64_t>
 // on a 32-bit architecture without inline 64-bit atomics is rejected at
 // compile time rather than failing at link time. Note this tracks what the
 // compiler will actually inline, which can be stricter than the
 // __GCC_ATOMIC_*_LOCK_FREE macros: gcc reports 8-byte atomics as lock-free
 // on i686 (libatomic implements them via cmpxchg8b) but will not inline an
 // 8-byte atomic load, so atomic<uint64_t> is unavailable on x86-32.
+//
+// The one exception is a build containing lib/atomic_fallback, which supplies
+// the library routines for objects of up to 4 bytes on uniprocessor cores
+// with no atomic instructions at all (armv6-m, 68000, 386). Those sizes are
+// allowed there and report is_always_lock_free as false.
+//
+// atomic<T> has the size and alignment of C's _Atomic(T) on every
+// architecture LK supports, which lets <stdatomic.h> map _Atomic(T) onto it
+// for headers shared between C and C++.
+//
+// Besides the class, the C-compatible free functions (atomic_load_explicit
+// and friends) are provided, as <stdatomic.h> exports them to C++.
 //
 // Deviations from a hosted implementation:
 //  - no atomic<T> for arbitrary trivially copyable structs or floats
@@ -72,22 +84,45 @@ struct atomic_difference<U *> {
     }
 };
 
+template <typename T>
+constexpr bool atomic_lock_free = __atomic_always_lock_free(sizeof(T), nullptr);
+
+// whether atomic<T> can be instantiated: inline atomics, or library routines
+// from lib/atomic_fallback
+template <typename T>
+constexpr bool atomic_supported = atomic_lock_free<T>
+#if WITH_LIB_ATOMIC_FALLBACK
+                                  || sizeof(T) <= 4
+#endif
+    ;
+
+// _Alignof(_Atomic(T)) in C: the compilers raise a lock-free size's alignment
+// to the size, except gcc on m68k, which keeps the natural alignment
+template <typename T>
+constexpr size_t atomic_alignment =
+#if __m68k__ && !__clang__
+    alignof(T);
+#else
+    sizeof(T) > alignof(T) ? sizeof(T) : alignof(T);
+#endif
+
 } // namespace internal
 
 template <typename T>
 class atomic {
     static_assert(is_integral<T>::value || is_enum<T>::value || is_pointer<T>::value,
                   "this atomic subset supports only integral, enum, and pointer types");
-    static_assert(__atomic_always_lock_free(sizeof(T), nullptr),
+    static_assert(internal::atomic_supported<T>,
                   "atomic<T> would not be lock-free on this architecture");
 
     using difference = internal::atomic_difference<T>;
 
 public:
     using value_type = T;
+    using difference_type = typename difference::type;
 
-    static constexpr bool is_always_lock_free = true;
-    bool is_lock_free() const noexcept { return true; }
+    static constexpr bool is_always_lock_free = internal::atomic_lock_free<T>;
+    bool is_lock_free() const noexcept { return is_always_lock_free; }
 
     atomic() noexcept = default;
     constexpr atomic(T v) noexcept : value_(v) {}
@@ -178,9 +213,9 @@ private:
                                                : order;
     }
 
-    // over-aligned to the value size so the lock-free guarantee holds even
+    // aligned as C's _Atomic(T), which is over-aligned to the value size
     // where the type's natural alignment is smaller (long long on x86-32)
-    alignas(sizeof(T) > alignof(T) ? sizeof(T) : alignof(T)) T value_;
+    alignas(internal::atomic_alignment<T>) T value_;
 };
 
 struct atomic_flag {
@@ -197,6 +232,108 @@ struct atomic_flag {
 
     unsigned char flag_ = 0;
 };
+
+#define ATOMIC_FLAG_INIT {}
+
+// non-member functions, the spelling C code uses through <stdatomic.h>.
+// The value arguments are non-deduced (value_type), so a literal of another
+// integer type converts instead of failing deduction.
+
+template <typename T>
+bool atomic_is_lock_free(const atomic<T> *a) noexcept {
+    return a->is_lock_free();
+}
+
+template <typename T>
+void atomic_init(atomic<T> *a, typename atomic<T>::value_type v) noexcept {
+    a->store(v, memory_order_relaxed);
+}
+
+template <typename T>
+T atomic_load_explicit(const atomic<T> *a, memory_order order) noexcept {
+    return a->load(order);
+}
+template <typename T>
+T atomic_load(const atomic<T> *a) noexcept {
+    return a->load();
+}
+
+template <typename T>
+void atomic_store_explicit(atomic<T> *a, typename atomic<T>::value_type v,
+                           memory_order order) noexcept {
+    a->store(v, order);
+}
+template <typename T>
+void atomic_store(atomic<T> *a, typename atomic<T>::value_type v) noexcept {
+    a->store(v);
+}
+
+template <typename T>
+T atomic_exchange_explicit(atomic<T> *a, typename atomic<T>::value_type v,
+                           memory_order order) noexcept {
+    return a->exchange(v, order);
+}
+template <typename T>
+T atomic_exchange(atomic<T> *a, typename atomic<T>::value_type v) noexcept {
+    return a->exchange(v);
+}
+
+template <typename T>
+bool atomic_compare_exchange_weak_explicit(atomic<T> *a, typename atomic<T>::value_type *expected,
+                                           typename atomic<T>::value_type desired,
+                                           memory_order success, memory_order failure) noexcept {
+    return a->compare_exchange_weak(*expected, desired, success, failure);
+}
+template <typename T>
+bool atomic_compare_exchange_weak(atomic<T> *a, typename atomic<T>::value_type *expected,
+                                  typename atomic<T>::value_type desired) noexcept {
+    return a->compare_exchange_weak(*expected, desired);
+}
+
+template <typename T>
+bool atomic_compare_exchange_strong_explicit(atomic<T> *a,
+                                             typename atomic<T>::value_type *expected,
+                                             typename atomic<T>::value_type desired,
+                                             memory_order success, memory_order failure) noexcept {
+    return a->compare_exchange_strong(*expected, desired, success, failure);
+}
+template <typename T>
+bool atomic_compare_exchange_strong(atomic<T> *a, typename atomic<T>::value_type *expected,
+                                    typename atomic<T>::value_type desired) noexcept {
+    return a->compare_exchange_strong(*expected, desired);
+}
+
+#define LIBCPP_ATOMIC_FETCH_OP(op, arg_type)                                              \
+    template <typename T>                                                                 \
+    T atomic_fetch_##op##_explicit(atomic<T> *a, typename atomic<T>::arg_type v,          \
+                                   memory_order order) noexcept {                         \
+        return a->fetch_##op(v, order);                                                   \
+    }                                                                                     \
+    template <typename T>                                                                 \
+    T atomic_fetch_##op(atomic<T> *a, typename atomic<T>::arg_type v) noexcept {          \
+        return a->fetch_##op(v);                                                          \
+    }
+
+LIBCPP_ATOMIC_FETCH_OP(add, difference_type)
+LIBCPP_ATOMIC_FETCH_OP(sub, difference_type)
+LIBCPP_ATOMIC_FETCH_OP(and, value_type)
+LIBCPP_ATOMIC_FETCH_OP(or, value_type)
+LIBCPP_ATOMIC_FETCH_OP(xor, value_type)
+
+#undef LIBCPP_ATOMIC_FETCH_OP
+
+inline bool atomic_flag_test_and_set_explicit(atomic_flag *f, memory_order order) noexcept {
+    return f->test_and_set(order);
+}
+inline bool atomic_flag_test_and_set(atomic_flag *f) noexcept {
+    return f->test_and_set();
+}
+inline void atomic_flag_clear_explicit(atomic_flag *f, memory_order order) noexcept {
+    f->clear(order);
+}
+inline void atomic_flag_clear(atomic_flag *f) noexcept {
+    f->clear();
+}
 
 using atomic_bool = atomic<bool>;
 using atomic_char = atomic<char>;
