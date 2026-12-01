@@ -314,7 +314,8 @@ void pktbuf_ref(pktbuf_t *p) {
 void pktbuf_free(pktbuf_t *p, bool reschedule) {
     DEBUG_ASSERT(p);
 
-    int oldval = atomic_fetch_sub_explicit(&p->ref, 1, memory_order_relaxed);
+    // release this holder's accesses to p; whoever drops the last reference acquires them
+    int oldval = atomic_fetch_sub_explicit(&p->ref, 1, memory_order_acq_rel);
     DEBUG_ASSERT(oldval > 0);
     if (oldval != 1) {
         /* other references remain; p may already be gone, do not touch it */

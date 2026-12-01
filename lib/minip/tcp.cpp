@@ -513,7 +513,8 @@ static void inc_socket_ref(tcp_socket_t *s) {
 static bool dec_socket_ref(tcp_socket_t *s) {
     DEBUG_ASSERT(s);
 
-    int oldval = s->ref.fetch_sub(1, std::memory_order_relaxed);
+    // release this holder's accesses to s; whoever drops the last reference acquires them
+    int oldval = s->ref.fetch_sub(1, std::memory_order_acq_rel);
     LTRACEF_LEVEL(2, "caller %p, thread %p, socket %p, ref now %d\n", __GET_CALLER(), get_current_thread(), s, oldval - 1);
 
     if (oldval == 1) {

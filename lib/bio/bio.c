@@ -290,7 +290,8 @@ static void bdev_inc_ref(bdev_t *dev) {
 }
 
 static void bdev_dec_ref(bdev_t *dev) {
-    int oldval = atomic_fetch_sub_explicit(&dev->ref, 1, memory_order_relaxed);
+    // release this holder's accesses to dev; whoever drops the last reference acquires them
+    int oldval = atomic_fetch_sub_explicit(&dev->ref, 1, memory_order_acq_rel);
 
     LTRACEF("Dec ref \"%s\" %d -> %d\n", dev->name, oldval, oldval - 1);
 

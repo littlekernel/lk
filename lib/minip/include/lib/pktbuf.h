@@ -125,9 +125,10 @@ void pktbuf_ref(pktbuf_t *p);
 // callback runs and the header returns to the pool
 void pktbuf_free(pktbuf_t *p, bool reschedule);
 
-// the current reference count, a relaxed snapshot
+// the current reference count. An acquire: a caller that reads 1 while holding a reference
+// is the only user left, and may modify p after everything the former holders did with it.
 static inline int pktbuf_refs(const pktbuf_t *p) {
-    return atomic_load_explicit(&p->ref, memory_order_relaxed);
+    return atomic_load_explicit(&p->ref, memory_order_acquire);
 }
 
 // extend buffer by sz bytes, copied from data
