@@ -9,33 +9,41 @@
 /* Tests for the cross cpu call in kernel/mp.c. Every test also runs on a
  * uniprocessor build, where the active mask is just cpu 0. */
 
-#include <arch/atomic.h>
 #include <arch/ops.h>
 #include <kernel/mp.h>
 #include <kernel/thread.h>
 #include <lib/unittest.h>
 #include <lk/err.h>
+#include <stdatomic.h>
 
 struct hit_counts {
-    int per_cpu[SMP_MAX_CPUS];
-    int bad_cpu;
+    _Atomic(int) per_cpu[SMP_MAX_CPUS];
+    _Atomic(int) bad_cpu;
 };
+
+static int hits_on(const struct hit_counts *hits, uint cpu) {
+    return atomic_load_explicit(&hits->per_cpu[cpu], memory_order_relaxed);
+}
+
+static int bad_hits(const struct hit_counts *hits) {
+    return atomic_load_explicit(&hits->bad_cpu, memory_order_relaxed);
+}
 
 static void count_hit(void *arg) {
     struct hit_counts *hits = arg;
     uint cpu = arch_curr_cpu_num();
 
     if (cpu >= SMP_MAX_CPUS) {
-        atomic_add(&hits->bad_cpu, 1);
+        atomic_fetch_add_explicit(&hits->bad_cpu, 1, memory_order_relaxed);
         return;
     }
-    atomic_add(&hits->per_cpu[cpu], 1);
+    atomic_fetch_add_explicit(&hits->per_cpu[cpu], 1, memory_order_relaxed);
 }
 
 static int total_hits(const struct hit_counts *hits) {
     int total = 0;
     for (uint cpu = 0; cpu < SMP_MAX_CPUS; cpu++) {
-        total += hits->per_cpu[cpu];
+        total += hits_on(hits, cpu);
     }
     return total;
 }
@@ -51,9 +59,9 @@ static bool test_sync_exec_all(void) {
 
     for (uint cpu = 0; cpu < SMP_MAX_CPUS; cpu++) {
         int expected = (active & (1U << cpu)) ? 1 : 0;
-        EXPECT_EQ(expected, hits.per_cpu[cpu], "hits on cpu");
+        EXPECT_EQ(expected, hits_on(&hits, cpu), "hits on cpu");
     }
-    EXPECT_EQ(0, hits.bad_cpu, "task saw an out of range cpu number");
+    EXPECT_EQ(0, bad_hits(&hits), "task saw an out of range cpu number");
 
     END_TEST;
 }
@@ -72,7 +80,7 @@ static bool test_sync_exec_single(void) {
         struct hit_counts hits = {};
         mp_sync_exec(MP_IPI_TARGET_MASK, 1U << cpu, count_hit, &hits);
 
-        EXPECT_EQ(1, hits.per_cpu[cpu], "hit on the target cpu");
+        EXPECT_EQ(1, hits_on(&hits, cpu), "hit on the target cpu");
         EXPECT_EQ(1, total_hits(&hits), "hits on other cpus");
     }
 
@@ -90,7 +98,7 @@ static bool test_sync_exec_all_but_local(void) {
 
     EXPECT_EQ(__builtin_popcount(active) - 1, total_hits(&hits), "total hits");
     for (uint cpu = 0; cpu < SMP_MAX_CPUS; cpu++) {
-        EXPECT_GE(1, hits.per_cpu[cpu], "hits on one cpu");
+        EXPECT_GE(1, hits_on(&hits, cpu), "hits on one cpu");
     }
 
     END_TEST;
@@ -121,7 +129,7 @@ static bool test_sync_exec_cpus(void) {
     mp_sync_exec_cpus(mp_get_active_mask(), count_hit, &hits);
     EXPECT_EQ(__builtin_popcount(mp_get_active_mask()), total_hits(&hits), "hits");
     for (uint cpu = 0; cpu < SMP_MAX_CPUS; cpu++) {
-        EXPECT_EQ(mp_is_cpu_active(cpu) ? 1 : 0, hits.per_cpu[cpu], "hits on one cpu");
+        EXPECT_EQ(mp_is_cpu_active(cpu) ? 1 : 0, hits_on(&hits, cpu), "hits on one cpu");
     }
 
     struct hit_counts none = {};
@@ -165,13 +173,13 @@ static int storm_thread(void *arg) {
     for (int i = 0; i < 25; i++) {
         struct hit_counts hits = {};
         mp_sync_exec(MP_IPI_TARGET_ALL, 0, count_hit, &hits);
-        if (total_hits(&hits) != active || hits.per_cpu[w->cpu] != 1) {
+        if (total_hits(&hits) != active || hits_on(&hits, w->cpu) != 1) {
             w->mismatches++;
         }
 
         struct hit_counts others = {};
         mp_sync_exec(MP_IPI_TARGET_ALL_BUT_LOCAL, 0, count_hit, &others);
-        if (total_hits(&others) != active - 1 || others.per_cpu[w->cpu] != 0) {
+        if (total_hits(&others) != active - 1 || hits_on(&others, w->cpu) != 0) {
             w->mismatches++;
         }
     }
