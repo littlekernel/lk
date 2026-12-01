@@ -7,6 +7,7 @@
 
 #include <kernel/thread.h>
 #include <lk/compiler.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <sys/types.h>
 #include <stdint.h>
@@ -36,7 +37,8 @@ __BEGIN_CDECLS
 
 typedef struct event {
     uint32_t magic;
-    uint32_t signaled;
+    // set under the thread lock; event_unsignal() clears it without the lock
+    _Atomic(uint32_t) signaled;
     uint flags;
     wait_queue_t wait;
 } event_t;
@@ -60,6 +62,12 @@ void event_init(event_t *, bool initial, uint flags);
 // Check if an event is initialized.
 static inline bool event_initialized(event_t *e) {
     return e->magic == EVENT_MAGIC;
+}
+
+// Whether the event is signaled right now, without waiting: a relaxed snapshot
+// that orders nothing else. Use event_wait() to synchronize with the signaler.
+static inline bool event_is_signaled(const event_t *e) {
+    return atomic_load_explicit(&e->signaled, memory_order_relaxed) != 0;
 }
 
 // Destroy an event. Any threads waiting on the event will be woken up

@@ -264,7 +264,7 @@ static bool test_event_static_init(void) {
     static event_t ievent = EVENT_INITIAL_VALUE(ievent, true, 0x1234);
 
     EXPECT_EQ(EVENT_MAGIC, ievent.magic, "statically initialized event magic");
-    EXPECT_TRUE(ievent.signaled, "statically initialized event is signaled");
+    EXPECT_TRUE(event_is_signaled(&ievent), "statically initialized event is signaled");
     EXPECT_EQ(0x1234u, ievent.flags, "statically initialized event flags");
 
     END_TEST;
