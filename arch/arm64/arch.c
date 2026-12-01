@@ -9,7 +9,6 @@
 #include <arch/arm64.h>
 #include <arch/arm64/mmu.h>
 #include <arch/arm64/mp.h>
-#include <arch/atomic.h>
 #include <arch/mp.h>
 #include <arch/ops.h>
 #include <assert.h>

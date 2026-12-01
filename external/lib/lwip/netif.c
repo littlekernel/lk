@@ -1,6 +1,6 @@
 #include <dev/class/netif.h>
 #include <kernel/event.h>
-#include <arch/atomic.h>
+#include <stdatomic.h>
 #include <arch/ops.h>
 #include <netif/etharp.h>
 #include <lwip/netif.h>
@@ -19,7 +19,7 @@ struct local_netif {
 };
 
 static event_t netif_up_event = EVENT_INITIAL_VALUE(netif_up_event, false, 0);
-static volatile int netif_up_count = 0;
+static _Atomic(int) netif_up_count = 0;
 
 static err_t local_linkoutput(struct netif *netif, struct pbuf *p)
 {
@@ -61,10 +61,10 @@ static void local_netif_status(struct netif *netif)
 				ip4_addr3_16(&netif->gw),
 				ip4_addr4_16(&netif->gw));
 
-		if (atomic_add(&netif_up_count, 1) >= 0)
+		if (atomic_fetch_add_explicit(&netif_up_count, 1, memory_order_relaxed) >= 0)
 			event_signal(&netif_up_event, true);
 	} else {
-		if (atomic_add(&netif_up_count, -1) == 1)
+		if (atomic_fetch_sub_explicit(&netif_up_count, 1, memory_order_relaxed) == 1)
 			event_unsignal(&netif_up_event);
 	}
 }

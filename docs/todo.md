@@ -42,8 +42,6 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 - xhci skeleton [branch: origin/wip/usbhost] (2026-03)
 - SPARC sun4m port, mmu started [branch: origin/wip/sparc] (2026-08)
 - VAX port [branch: vax] (2019)
-- stdatomic.h migration + atomic tests [branch: stdatomic] (2026-06)
-    - scripts/check-gcc-atomic-builtins.sh is untracked and pairs with this
 - pico SDK 2.1.0 roll [branch: origin/wip/pico-update]
 - delete: unique-ptr-cleanup, save (both fully on master), pr-*-orig, pr-*-check
 - archive or delete: lk-dynamic, rosco-m68k, riscv-smpwip, riscv-spi, riscv-cpp, build-llvm-cc,
@@ -60,8 +58,6 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 - Concurrent thread_join [#477]
 - port_write from irq context [#284]
 - Loadable module support? (lib/elf loads static PT_LOAD only)
-- atomic_cmpxchg() is a stub returning 0 (arch/include/arch/atomic.h)
-- Atomic routines: all relaxed, add ordered variants [#277]
 - Use AutoInterruptSave somewhere or drop it (exists, zero users) [#273]
 
 ## SMP / VMM
@@ -220,12 +216,13 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 
 ## Quickie
 
-- check-gcc-atomic-builtins.sh: drop or1k, probe a v6-M target, then commit or delete it
 
 ## Recently landed
 
 - ~~lib/gfx builds only the formats its display drivers name in GFX_FORMATS (every one with tests); one format skips the dispatch and is ~5KB instead of ~13KB on arm64~~
 - ~~lib/gfx in C++ behind its C API: per-format ops tables from templates, unit tests, `gfx bench`, copyrect/clip/line/blend fixes, ARGB blend onto any format, gfx_draw_mono_bitmap(); lib/font draws a glyph in one call and gfxconsole flushes once per print~~
+- ~~One atomics convention: C11 `_Atomic` in C, `std::atomic` in C++, `<stdatomic.h>` usable from both (docs/atomics.md); legacy arch/atomic.h API removed (its cmpxchg stub with it) [#277]; 68000/386 on lib/atomic_fallback~~
+    - the old stdatomic branch is superseded; delete it
 - ~~VGA 256 colour modes and a Tseng ET4000 driver for CPU=legacy (`vga` command, lib/gfx framebuffer, clock measurement); run on a real ET4000~~
 - ~~Legacy PC (386/486, CPU=legacy): 386 cpu fixes, x87 with IRQ13, pic/kbd/cmos/serial fixes, ISA probe report, IDE with CHS, ISA DMA, read only floppy; x86-legacy boot test; run on a real 386 (docs/legacy_pc.md)~~
 - ~~pc panic shell also on the screen and PS/2 keyboard~~

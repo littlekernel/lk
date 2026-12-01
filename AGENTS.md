@@ -21,7 +21,7 @@ LK uses a 4-layer modular build system:
    - Hardware initialization, device tree handling, platform-specific drivers
 
 4. **Architecture** (`arch/*/`) - CPU-specific low-level code (arm64, riscv, x86, etc.)
-   - MMU setup, exception handling, context switching, atomic ops
+   - MMU setup, exception handling, context switching, spinlocks
 
 ### Module System Pattern
 
