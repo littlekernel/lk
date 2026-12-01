@@ -8,7 +8,6 @@
 
 #include <kernel/mp.h>
 
-#include <arch/atomic.h>
 #include <arch/mp.h>
 #include <arch/ops.h>
 #include <assert.h>
@@ -30,7 +29,7 @@ struct mp_sync_task {
     struct list_node node;
     mp_sync_task_t fn;
     void *context;
-    int *outstanding;
+    _Atomic(int) *outstanding;
 };
 
 static spin_lock_t mp_sync_lock = SPIN_LOCK_INITIAL_VALUE;
@@ -61,7 +60,7 @@ void mp_reschedule(mp_ipi_target_t target, mp_cpu_mask_t mask, uint flags) {
     LTRACEF("local %d, target %d mask 0x%x\n", local_cpu, target, mask);
 
     /* mask out cpus that are not active and the local cpu */
-    mp_cpu_mask_t cpus = mp_target_to_mask(target, mask, local_cpu) & mp.active_cpus;
+    mp_cpu_mask_t cpus = mp_target_to_mask(target, mask, local_cpu) & mp_get_active_mask();
 
     /* mask out cpus that are currently running realtime code */
     if ((flags & MP_RESCHEDULE_FLAG_REALTIME) == 0) {
@@ -81,9 +80,9 @@ void mp_set_curr_cpu_active(bool active) {
     uint cpu = arch_curr_cpu_num();
 
     if (active) {
-        atomic_or((volatile int *)&mp.active_cpus, 1U << cpu);
+        atomic_fetch_or_explicit(&mp.active_cpus, 1U << cpu, memory_order_relaxed);
     } else {
-        atomic_and((volatile int *)&mp.active_cpus, ~(1U << cpu));
+        atomic_fetch_and_explicit(&mp.active_cpus, ~(1U << cpu), memory_order_relaxed);
     }
 }
 
@@ -92,7 +91,7 @@ void mp_set_curr_cpu_active(bool active) {
 static void mp_sync_exec_etc(mp_ipi_target_t target, mp_cpu_mask_t mask, bool only_active,
                              mp_sync_task_t fn, void *context) {
     struct mp_sync_task tasks[SMP_MAX_CPUS];
-    int outstanding = 0;
+    _Atomic(int) outstanding = 0;
 
     LTRACEF("target %d mask 0x%x only_active %d, fn %p\n", target, mask, only_active, fn);
 
@@ -106,7 +105,7 @@ static void mp_sync_exec_etc(mp_ipi_target_t target, mp_cpu_mask_t mask, bool on
     uint local_cpu = arch_curr_cpu_num();
     mp_cpu_mask_t cpus = mp_target_to_mask(target, mask, local_cpu);
     if (only_active) {
-        cpus &= mp.active_cpus;
+        cpus &= mp_get_active_mask();
     }
     mp_cpu_mask_t remote = cpus & ~(1U << local_cpu);
 
@@ -114,7 +113,7 @@ static void mp_sync_exec_etc(mp_ipi_target_t target, mp_cpu_mask_t mask, bool on
         /* waiting on another cpu needs interrupts on: it may be waiting on us */
         DEBUG_ASSERT(!ints_were_disabled);
 
-        outstanding = __builtin_popcount(remote);
+        atomic_store_explicit(&outstanding, __builtin_popcount(remote), memory_order_relaxed);
 
         spin_lock(&mp_sync_lock);
         mp_cpu_mask_t m = remote;
@@ -139,7 +138,7 @@ static void mp_sync_exec_etc(mp_ipi_target_t target, mp_cpu_mask_t mask, bool on
     arch_interrupt_restore(state);
 
     /* the tasks live on this stack: do not return until every target has let go */
-    while (__atomic_load_n(&outstanding, __ATOMIC_ACQUIRE) != 0) {
+    while (atomic_load_explicit(&outstanding, memory_order_acquire) != 0) {
         arch_spinloop_pause();
     }
 }
@@ -168,10 +167,10 @@ enum handler_return mp_mbx_generic_irq(void) {
             break;
         }
 
-        int *outstanding = task->outstanding;
+        _Atomic(int) *outstanding = task->outstanding;
         task->fn(task->context);
         /* the caller may return and reuse the task's stack as soon as this hits zero */
-        __atomic_fetch_sub(outstanding, 1, __ATOMIC_RELEASE);
+        atomic_fetch_sub_explicit(outstanding, 1, memory_order_release);
     }
 
     return INT_NO_RESCHEDULE;
@@ -184,6 +183,6 @@ enum handler_return mp_mbx_reschedule_irq(void) {
 
     THREAD_STATS_INC(reschedule_ipis);
 
-    return (mp.active_cpus & (1U << cpu)) ? INT_RESCHEDULE : INT_NO_RESCHEDULE;
+    return (mp_get_active_mask() & (1U << cpu)) ? INT_RESCHEDULE : INT_NO_RESCHEDULE;
 }
 #endif

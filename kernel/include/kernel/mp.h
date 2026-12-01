@@ -7,6 +7,7 @@
 
 #include <kernel/thread.h>
 #include <lk/compiler.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -80,7 +81,8 @@ enum handler_return mp_mbx_generic_irq(void);
 
 // Global mp state to track what the cpus are up to.
 struct mp_state {
-    volatile mp_cpu_mask_t active_cpus;
+    // each bit is only changed by the cpu it describes
+    _Atomic(mp_cpu_mask_t) active_cpus;
 
     // only safely accessible with thread lock held
     mp_cpu_mask_t idle_cpus;
@@ -90,12 +92,12 @@ struct mp_state {
 extern struct mp_state mp;
 
 // Active cpus are currently running any sort of thread, including idle threads.
-static inline bool mp_is_cpu_active(uint cpu) {
-    return mp.active_cpus & (1UL << cpu);
+static inline mp_cpu_mask_t mp_get_active_mask(void) {
+    return atomic_load_explicit(&mp.active_cpus, memory_order_relaxed);
 }
 
-static inline mp_cpu_mask_t mp_get_active_mask(void) {
-    return mp.active_cpus;
+static inline bool mp_is_cpu_active(uint cpu) {
+    return mp_get_active_mask() & (1UL << cpu);
 }
 
 // Idle cpus are currently running the idle thread.
