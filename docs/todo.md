@@ -131,6 +131,7 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 - virtio_pci_init counts the devices whose init failed, not the ones that worked
 - Virtio-block: "XXX not cache safe"; sg descriptor alloc failure only asserted
 - Virtio: parse SHM regions (needed for virtio-fs DAX someday)
+- m68k virtio-net never completes a transmit: with `do-qemum68k -n` DHCP fails and every tx descriptor stays pending ("out of virtio tx descriptors"), so m68k has no networking under QEMU
 - m68k mmu is 68040 only, rules.mk still selects 68030/68060 [PR #533]
 
 ## lib
@@ -155,6 +156,12 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 - ROUNDUP/ROUNDDOWN truncate 64-bit values when PAGE_SIZE is 1U<<n (arm, mips, m68k)
     - reference: zircon's align.h, https://fuchsia.googlesource.com/fuchsia/+/refs/heads/main/zircon/system/ulib/zircon-internal/include/lib/zircon-internal/align.h
 - Add stdckdint.h
+- lib/term and app/irc follow-ups
+    - the shell's line editor on lib/term (cursor editing, no stray keys); read_debug_line still keeps its own parser
+    - lib/gfxconsole and the amiga keyboard as lib/term users (they have private one-sequence parsers)
+    - irc over telnet: NAWS window size and a raw output path in app/telnetd [branch: console-output-serialization]
+    - irc: nick lists and tab completion, so quits and nick changes land in the right channels; multiple servers; /reconnect; timestamps
+    - double width code points count as one column (lineedit, scrollback wrap)
 - INCBIN: users must list the files in MODULE_SRCDEPS by hand (fat test lists 2 of 4)
 - lib/libc/string: asm memcpy/memmove/memset for arm64, riscv and x86, general registers only (baseline: `string bench`)
     - generic C memcpy/memmove fall back to a byte loop when src and dst are mutually misaligned
