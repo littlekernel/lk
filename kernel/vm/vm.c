@@ -15,6 +15,7 @@
 #include <lk/err.h>
 #include <lk/init.h>
 #include <lk/trace.h>
+#include <stdatomic.h>
 #include <string.h>
 
 #include "vm_priv.h"
@@ -90,7 +91,7 @@ static void vm_init_postheap(uint level) {
 
 #if LK_DEBUGLEVEL > 0
 /* the thread whose page tables are counted, NULL for none */
-static thread_t *ptable_thread;
+static _Atomic(thread_t *) ptable_thread;
 /* Only that thread reads and writes these: how many more tables it may
  * allocate, negative for no limit, and how many it has allocated and freed. */
 static int ptable_budget;
@@ -98,20 +99,20 @@ static size_t ptable_allocs;
 static size_t ptable_frees;
 
 static bool ptable_tracked(void) {
-    thread_t *t = __atomic_load_n(&ptable_thread, __ATOMIC_RELAXED);
+    thread_t *t = atomic_load_explicit(&ptable_thread, memory_order_relaxed);
     return t && t == get_current_thread();
 }
 
 void vm_ptable_track(bool on) {
     if (on) {
-        DEBUG_ASSERT(!__atomic_load_n(&ptable_thread, __ATOMIC_RELAXED));
+        DEBUG_ASSERT(!atomic_load_explicit(&ptable_thread, memory_order_relaxed));
         ptable_budget = -1;
         ptable_allocs = 0;
         ptable_frees = 0;
     } else {
         DEBUG_ASSERT(ptable_tracked());
     }
-    __atomic_store_n(&ptable_thread, on ? get_current_thread() : NULL, __ATOMIC_RELAXED);
+    atomic_store_explicit(&ptable_thread, on ? get_current_thread() : NULL, memory_order_relaxed);
 }
 
 void vm_ptable_budget_set(int count) {
