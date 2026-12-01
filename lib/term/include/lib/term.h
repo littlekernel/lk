@@ -1,0 +1,16 @@
+/*
+ * Copyright (c) 2026 Travis Geiselbrecht
+ *
+ * Use of this source code is governed by a MIT-style
+ * license that can be found in the LICENSE file or at
+ * https://opensource.org/licenses/MIT
+ */
+#pragma once
+
+/*
+ * lib/term: VT100/xterm terminal support for full-screen console programs and for consoles
+ * that draw on a local screen. See docs/term.md.
+ *
+ *   lib/term/parser.h   escape sequence parser shared by input and output
+ */
+#include <lib/term/parser.h>
