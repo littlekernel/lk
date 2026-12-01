@@ -8,7 +8,8 @@
 #include <stdint.h>
 #include <lk/compiler.h>
 
-// Interface for a simple frame buffer console, used when multiboot framebuffer info is present.
+// A text console on a linear framebuffer, from multiboot or the UEFI GOP: a VT100 subset, see
+// lib/term/emu.h.
 
 __BEGIN_CDECLS
 
@@ -29,5 +30,12 @@ void fb_console_dputc(char c);
 // Draw the cursor where output stands. Cursor movements place it at once; printing alone
 // does not, and erases it from the cells it draws over.
 void fb_console_sync_cursor(void);
+
+// Back to a sane terminal state (no partial escape sequence, full scrolling region, default
+// colours, cursor shown) without changing what is on the screen. For the panic shell.
+void fb_console_reset(void);
+
+// Columns and rows of text.
+void fb_console_size(unsigned int *cols, unsigned int *rows);
 
 __END_CDECLS

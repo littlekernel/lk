@@ -7,7 +7,7 @@
 #include <dev/display.h>
 #include <inttypes.h>
 #include <kernel/vm.h>
-#include <lib/term/attr.h>
+#include <lib/term/emu.h>
 #include <lk/debug.h>
 #include <lk/err.h>
 #include <lk/trace.h>
@@ -17,15 +17,16 @@
 #include <string.h>
 
 /*
- * Text console on a 32bpp linear framebuffer (multiboot or UEFI GOP), 9x16 cells.
+ * Text console on a 32bpp linear framebuffer (multiboot or UEFI GOP), 9x16 cells, a VT100
+ * subset by way of lib/term's emulator.
  *
  * Everything is drawn into a back buffer in RAM and the changed rectangle copied out, since
  * reading the framebuffer is slow. The cursor is drawn on the framebuffer only, by inverting
  * its cell, so the back buffer never holds it: any copy over the cell erases it, and it is
  * drawn again when the cursor is placed or the console is read.
  *
- * The drawing operations (put, fill, scroll, cursor) take coordinates already in range and
- * attributes in lib/term's form, resolved to concrete colours.
+ * The drawing operations (put, fill, scroll, cursor) are the emulator's, and get coordinates
+ * already in range and attributes resolved to concrete colours.
  */
 
 #define DRAW_TEST_PATTERN 0
@@ -33,7 +34,6 @@
 #define FONT_WIDTH  9
 #define FONT_HEIGHT 16
 #define FONT_GLYPHS 128
-#define TAB_WIDTH   8
 
 static uint32_t display_w, display_h, display_p;
 static void *display_fb;
@@ -54,6 +54,7 @@ static unsigned int cursor_x, cursor_y;
 static bool cursor_visible = true;
 // characters were printed since the cursor was placed
 static bool cursor_dirty;
+static term_emu_t emu;
 
 static const term_attr_t default_attr = TERM_ATTR(TERM_COLOR_WHITE, TERM_COLOR_BLACK, 0);
 
@@ -111,10 +112,12 @@ static void cursor_draw(void) {
     if (!cursor_visible) {
         return;
     }
+    // inverted from the back buffer: reading the framebuffer itself is slow
     for (unsigned int py = curr_y * FONT_HEIGHT; py < (curr_y + 1) * FONT_HEIGHT; py++) {
-        uint32_t *p = pixel_at(display_fb, curr_x * FONT_WIDTH, py);
+        uint32_t *dst = pixel_at(display_fb, curr_x * FONT_WIDTH, py);
+        const uint32_t *src = pixel_at(display_backbuffer, curr_x * FONT_WIDTH, py);
         for (unsigned int i = 0; i < FONT_WIDTH; i++) {
-            p[i] ^= 0x00ffffff;
+            dst[i] = src[i] ^ 0x00ffffff;
         }
     }
     cursor_shown = true;
@@ -123,7 +126,7 @@ static void cursor_draw(void) {
     cursor_dirty = false;
 }
 
-static void put(unsigned int x, unsigned int y, uint8_t ch, term_attr_t attr) {
+static void put(void *ctx, unsigned int x, unsigned int y, uint8_t ch, term_attr_t attr) {
     const uint32_t fg = palette[term_attr_fg(attr) & 15];
     const uint32_t bg = palette[term_attr_bg(attr) & 15];
     const bool underline = term_attr_flags(attr) & TERM_ATTR_UNDERLINE;
@@ -137,10 +140,12 @@ static void put(unsigned int x, unsigned int y, uint8_t ch, term_attr_t attr) {
         }
     }
     flush_cells(x, y, 1, 1);
+    cursor_hide(); // still drawn elsewhere when a line wrapped
     cursor_dirty = true;
 }
 
-static void fill(unsigned int x, unsigned int y, unsigned int w, unsigned int h, term_attr_t attr) {
+static void fill(void *ctx, unsigned int x, unsigned int y, unsigned int w, unsigned int h,
+                 term_attr_t attr) {
     const uint32_t bg = palette[term_attr_bg(attr) & 15];
     for (unsigned int py = y * FONT_HEIGHT; py < (y + h) * FONT_HEIGHT; py++) {
         uint32_t *p = pixel_at(display_backbuffer, x * FONT_WIDTH, py);
@@ -152,7 +157,7 @@ static void fill(unsigned int x, unsigned int y, unsigned int w, unsigned int h,
 }
 
 // rows top through bottom up by n, down for n < 0
-static void scroll(unsigned int top, unsigned int bottom, int n, term_attr_t attr) {
+static void scroll(void *ctx, unsigned int top, unsigned int bottom, int n, term_attr_t attr) {
     const unsigned int rows = bottom - top + 1;
     const unsigned int shift = (unsigned int)(n > 0 ? n : -n);
     const size_t row_bytes = (size_t)FONT_HEIGHT * display_p;
@@ -174,20 +179,19 @@ static void scroll(unsigned int top, unsigned int bottom, int n, term_attr_t att
     flush_rows(top, rows);
 }
 
-static void cursor(unsigned int x, unsigned int y, bool visible) {
+static void cursor(void *ctx, unsigned int x, unsigned int y, bool visible) {
     curr_x = x;
     curr_y = y;
     cursor_visible = visible;
     cursor_draw();
 }
 
-static void newline(void) {
-    if (curr_y == console_rows - 1) {
-        scroll(0, console_rows - 1, 1, default_attr);
-    } else {
-        curr_y++;
-    }
-}
+static const term_emu_ops_t ops = {
+    .put = put,
+    .fill = fill,
+    .scroll = scroll,
+    .cursor = cursor,
+};
 
 static void fb_console_init_common(const struct fb_console_boot_info *boot_info) {
     if (!boot_info) {
@@ -268,8 +272,8 @@ static void fb_console_init_common(const struct fb_console_boot_info *boot_info)
     // the pixels right of the last column and below the last row stay black
     memset(display_backbuffer, 0, buffer_size);
     memcpy(display_fb, display_backbuffer, buffer_size);
-    fill(0, 0, console_cols, console_rows, default_attr);
-    cursor(0, 0, true);
+    fill(NULL, 0, 0, console_cols, console_rows, default_attr);
+    term_emu_init(&emu, &ops, NULL, console_cols, console_rows);
 
     display_initialized = true;
 
@@ -303,41 +307,26 @@ bool fb_console_present(void) {
 
 void fb_console_sync_cursor(void) {
     if (display_initialized && (cursor_dirty || !cursor_shown)) {
+        curr_x = emu.x < console_cols ? emu.x : console_cols - 1;
+        curr_y = emu.y < console_rows ? emu.y : console_rows - 1;
         cursor_draw();
     }
+}
+
+void fb_console_reset(void) {
+    if (display_initialized) {
+        term_emu_reset(&emu);
+    }
+}
+
+void fb_console_size(unsigned int *cols, unsigned int *rows) {
+    *cols = console_cols;
+    *rows = console_rows;
 }
 
 void fb_console_dputc(char c) {
     if (!fb_console_present()) {
         return;
     }
-
-    switch (c) {
-        case '\t':
-            curr_x = (curr_x + TAB_WIDTH) & ~(TAB_WIDTH - 1);
-            if (curr_x >= console_cols) {
-                curr_x = 0;
-                newline();
-            }
-            break;
-        case '\r':
-            curr_x = 0;
-            break;
-        case '\n':
-            newline();
-            break;
-        case '\b':
-            if (curr_x > 0) {
-                curr_x--;
-                put(curr_x, curr_y, ' ', default_attr);
-            }
-            break;
-        default:
-            put(curr_x, curr_y, (uint8_t)c, default_attr);
-            if (++curr_x == console_cols) {
-                curr_x = 0;
-                newline();
-            }
-            break;
-    }
+    term_emu_putc(&emu, (uint8_t)c);
 }

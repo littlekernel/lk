@@ -88,8 +88,10 @@ It runs in the console output path, panics included, so it takes no locks, never
 asserts, and clamps every coordinate before it reaches the driver. It never answers a query (a
 size request, device attributes), so nothing printed can inject input; a program learns the
 size of a local screen some other way. `term_emu_reset()` puts the parser, the scrolling region,
-the attribute and the cursor's visibility back without touching the screen, so a panic message
-is readable whatever a program left behind.
+the attribute and the cursor's visibility back without touching the screen. The pc consoles do
+that in `platform_halt()`, for the panic shell. The panic message itself comes before that and is
+drawn with whatever a program left behind: the line feed rule below and strings that end with
+their line are what keep it on the screen.
 
 One behaviour differs from a VT100 on purpose: a line feed on the last row below the scrolling
 region scrolls the whole screen, where a VT100 does nothing. A full-screen program usually
@@ -102,9 +104,8 @@ UTF-8, drawn as one `?` per code point.
 
 ## Limits
 
-- The pc VGA text console interprets output through the emulator; the pc framebuffer console
-  shows escape sequences as text, so a full-screen program there needs a terminal on the serial
-  port.
+- Of the local screen consoles only the pc ones (VGA text and the framebuffer) interpret output
+  through the emulator so far. `lib/gfxconsole` still shows escape sequences as text.
 - No double width or combining character handling.
 
 ## Tests

@@ -15,10 +15,10 @@ With no arguments it connects to `irc.sortix.org` port 6667 as `geist-lk` and jo
 the connection happen before the screen is taken over, so failures are reported as plain
 console lines.
 
-Run it from a terminal on the serial console, or on a pc's VGA text screen and keyboard: it
-needs cursor addressing and colour, and asks the terminal for its size. A terminal that doesn't
-answer, the VGA screen among them, gets an 80x24 layout. Ctrl-L redraws and asks again, for
-after the terminal has been resized.
+Run it from a terminal on the serial console, or on a pc's screen (VGA text or framebuffer) and
+PS/2 keyboard: it needs cursor addressing and colour, and asks the terminal for its size. A
+terminal that doesn't answer, a pc screen among them, gets an 80x24 layout. Ctrl-L redraws and
+asks again, for after the terminal has been resized.
 
 ## Screen
 

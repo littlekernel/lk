@@ -72,7 +72,9 @@ static void pc_shutdown(void) {
 void platform_halt(platform_halt_action suggested_action, platform_halt_reason reason) {
     // whatever a full-screen program left on the screen, the panic shell and any messages
     // from here on need plain output
-    if (!fb_console_present() && vga_console_present()) {
+    if (fb_console_present()) {
+        fb_console_reset();
+    } else if (vga_console_present()) {
         vga_console_reset();
     }
     dprintf(INFO, "pc: halt action %s, reason %s\n", platform_halt_action_string(suggested_action),
