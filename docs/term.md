@@ -2,9 +2,10 @@
 
 `lib/term` is what a full-screen console program needs to drive a VT100/xterm style terminal:
 decode the keys the terminal sends, draw with cursor addressing, scrolling regions and colours,
-find out how big the screen is, and edit an input line. It is C, allocates nothing and takes no
-locks; every piece is a small struct the caller owns. `app/irc` ([irc.md](irc.md)) is its
-first user.
+find out how big the screen is, and edit an input line; and, on the other side of the wire,
+what a console drawing on a local screen needs to interpret the same output. It is C,
+allocates nothing and takes no locks; every piece is a small struct the caller owns.
+`app/irc` ([irc.md](irc.md)) is its first user.
 
 | Header | Piece |
 |---|---|
@@ -13,6 +14,7 @@ first user.
 | `lib/term/out.h` | buffered output of escape sequences to an `io_handle_t`, the size query |
 | `lib/term/attr.h` | colours and attributes as one 16 bit value |
 | `lib/term/lineedit.h` | a single line editor with history, and its renderer |
+| `lib/term/emu.h` | a VT100 subset terminal emulator for consoles that draw on a local screen |
 
 `lib/term.h` includes them all. Each header opens with a usage pattern to copy.
 
@@ -73,6 +75,26 @@ point is taken to be one column wide, which is wrong for double width characters
 scrolled sideways to keep the cursor in view. History lines are packed into a buffer the caller supplies and the oldest are
 dropped as it fills.
 
+## Emulator
+
+`term_emu_t` is the receiving end: a console that draws text on a screen of its own feeds it
+every byte printed and supplies four operations, put a character, blank a block, scroll a range
+of rows and move the cursor. The emulator keeps the cursor, the scrolling region, the attribute
+and the parser state; the screen's contents belong to the driver. The subset is what a
+full-screen program built on `term_out` uses, plus the common cursor, erase, line insert/delete
+and SGR sequences; the header lists it.
+
+It runs in the console output path, panics included, so it takes no locks, never allocates or
+asserts, and clamps every coordinate before it reaches the driver. It never answers a query (a
+size request, device attributes), so nothing printed can inject input; a program learns the
+size of a local screen some other way. `term_emu_reset()` puts the parser, the scrolling region,
+the attribute and the cursor's visibility back without touching the screen, so a panic message
+is readable whatever a program left behind.
+
+Drivers get attributes resolved to concrete colours: bold is the bright foreground, reverse has
+swapped foreground and background, and the defaults are white on black. Text from 0x80 up is
+UTF-8, drawn as one `?` per code point.
+
 ## Limits
 
 - The pc VGA text and framebuffer consoles show escape sequences as text. A full-screen program
@@ -81,7 +103,7 @@ dropped as it fills.
 
 ## Tests
 
-`ut term_parser_tests`, `ut term_keys_tests`, `ut term_out_tests` and `ut term_lineedit_tests`.
-They run under `ut all` in every project that uses `lib/term`: those with `app/irc`
-(`project/virtual/minip.mk`) and the pc ones. It is not in `project/virtual/test.mk` because the
-small flash cortex-m boards that include that have no room for the tests.
+`ut term_parser_tests`, `ut term_keys_tests`, `ut term_out_tests`, `ut term_lineedit_tests` and
+`ut term_emu_tests`. They run under `ut all` in every project that uses `lib/term`: those with
+`app/irc` (`project/virtual/minip.mk`) and the pc ones. It is not in `project/virtual/test.mk`
+because the small flash cortex-m boards that include that have no room for the tests.
