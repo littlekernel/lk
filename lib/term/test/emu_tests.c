@@ -249,10 +249,17 @@ static bool scroll_region(void) {
     out("\x1b[3;1H\x1b[9Ah");
     EXPECT_EQ('h', scr.ch[1][0], "");
 
+    // a line feed on the last row, below the region, scrolls the whole screen rather than
+    // losing the line
+    out("\x1b[6;1H\r\nbelow");
+    EXPECT_ROW(5, "below");
+    EXPECT_ROW(4, "bottom");
+    EXPECT_ROW(0, "h");
+
     // a reset region is the whole screen again
     out("\x1b[r\x1b[6;1H\r\n");
     EXPECT_ROW(5, "");
-    EXPECT_ROW(4, "bottom");
+    EXPECT_ROW(4, "below");
 
     EXPECT_EQ(0, scr.bad, "");
     END_TEST;

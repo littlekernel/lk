@@ -91,6 +91,11 @@ size of a local screen some other way. `term_emu_reset()` puts the parser, the s
 the attribute and the cursor's visibility back without touching the screen, so a panic message
 is readable whatever a program left behind.
 
+One behaviour differs from a VT100 on purpose: a line feed on the last row below the scrolling
+region scrolls the whole screen, where a VT100 does nothing. A full-screen program usually
+leaves its cursor on a status or input line under its region, and anything printed with plain
+line feeds after that, a panic report above all, would otherwise overwrite that one row.
+
 Drivers get attributes resolved to concrete colours: bold is the bright foreground, reverse has
 swapped foreground and background, and the defaults are white on black. Text from 0x80 up is
 UTF-8, drawn as one `?` per code point.

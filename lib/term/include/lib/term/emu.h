@@ -35,6 +35,10 @@
  * (bold has become the bright foreground, reverse has swapped them, the defaults are white on
  * black), and TERM_ATTR_UNDERLINE is the only flag left.
  *
+ * One deliberate difference from a VT100: a line feed on the last row, below the scrolling
+ * region, scrolls the whole screen instead of doing nothing, so plain output printed while a
+ * full-screen program's region is set (a panic report) is never lost.
+ *
  * Understood: printable text with deferred wrap; BS, HT, LF/VT/FF, CR; ESC 7/8 (save/restore),
  * D (index), M (reverse index), E (next line), c (reset); CSI A-G, H/f, d, ` (cursor),
  * J, K, X (erase), L, M (insert/delete lines), S, T (scroll), r (scrolling region),

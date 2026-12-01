@@ -88,12 +88,17 @@ static void fill(term_emu_t *e, unsigned int x, unsigned int y, unsigned int w, 
     e->ops->fill(e->ctx, x, y, w, h, blank_attr(e));
 }
 
-// LF and IND: down a row, scrolling the region at its bottom
+// LF and IND: down a row, scrolling the region at its bottom. On the last row below the
+// region a VT100 does nothing; here the whole screen scrolls, because a console must not
+// swallow plain output, such as a panic report printed while a full-screen program's region
+// is still set and its cursor sits on a status line underneath.
 static void linefeed(term_emu_t *e) {
     if (e->y == e->bottom) {
         scroll(e, e->top, e->bottom, 1);
     } else if (e->y + 1u < e->rows) {
         e->y++;
+    } else {
+        scroll(e, 0, e->rows - 1u, 1);
     }
     e->wrap_pending = false;
 }
