@@ -6,6 +6,7 @@ MODULE_OPTIONS := extra_warnings test
 MODULE_SRCS += \
 	$(LOCAL_DIR)/irc.cpp \
 	$(LOCAL_DIR)/parse.cpp \
+	$(LOCAL_DIR)/scrollback.cpp \
 
 MODULE_DEPS := \
     lib/libcpp \
