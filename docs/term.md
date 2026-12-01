@@ -102,8 +102,9 @@ UTF-8, drawn as one `?` per code point.
 
 ## Limits
 
-- The pc VGA text and framebuffer consoles show escape sequences as text. A full-screen program
-  needs a terminal on the serial port.
+- The pc VGA text console interprets output through the emulator; the pc framebuffer console
+  shows escape sequences as text, so a full-screen program there needs a terminal on the serial
+  port.
 - No double width or combining character handling.
 
 ## Tests

@@ -8,13 +8,13 @@
  */
 #include <arch/x86.h>
 #include <assert.h>
-#include <lib/term/attr.h>
+#include <lib/term/emu.h>
 #include <platform/pc.h>
 #include <platform/vga_console.h>
 #include <string.h>
 
 /*
- * 80x25 text mode console.
+ * 80x25 text mode console, a VT100 subset by way of lib/term's emulator.
  *
  * Under a hypervisor every access to text memory and every CRTC port write is a
  * trap, so the console never reads text memory back and keeps writes to a
@@ -23,21 +23,20 @@
  * screen, and only the newly exposed row is written. When the window runs out the
  * screen is rewritten from the RAM copy at the top of the window. Scrolling part of
  * the screen moves the rows in the RAM copy and rewrites that part. The hardware
- * cursor follows at each newline and when vga_console_sync_cursor() is called, not on
- * every character.
+ * cursor follows cursor movements and newlines at once, and plain printing only when
+ * vga_console_sync_cursor() is called.
  *
- * The drawing operations below (put, fill, scroll, cursor) take coordinates that are
- * already in range and attributes in lib/term's form, resolved to concrete colours.
+ * The drawing operations below (put, fill, scroll, cursor) are the emulator's, and get
+ * coordinates already in range and attributes resolved to concrete colours.
  */
 
 /* text memory window, in character cells */
 #define VRAM       ((volatile uint16_t *)(0xB8000U + KERNEL_ASPACE_BASE))
 #define VRAM_CELLS (0x8000 / 2)
 
-#define COLS      80
-#define ROWS      25
-#define CELLS     (COLS * ROWS)
-#define TAB_WIDTH 8
+#define COLS  80
+#define ROWS  25
+#define CELLS (COLS * ROWS)
 
 /* CRTC registers */
 #define CRTC_START_HI  0x0C
@@ -56,7 +55,9 @@ static unsigned int origin;
 static unsigned int curr_x;
 static unsigned int curr_y;
 static bool cursor_visible = true;
+/* characters were printed since the hardware cursor was placed */
 static bool cursor_dirty;
+static term_emu_t emu;
 static bool console_initialized = false;
 /* while suspended only the RAM copy is kept up to date */
 static bool suspended;
@@ -103,16 +104,18 @@ static void update_cursor(void) {
     cursor_dirty = false;
 }
 
-static void put(unsigned int x, unsigned int y, uint8_t ch, term_attr_t attr) {
+static void put(void *ctx, unsigned int x, unsigned int y, uint8_t ch, term_attr_t attr) {
     const unsigned int i = y * COLS + x;
     const uint16_t c = cell(ch, attr);
     screen[i] = c;
     if (!suspended) {
         VRAM[origin + i] = c;
     }
+    cursor_dirty = true;
 }
 
-static void fill(unsigned int x, unsigned int y, unsigned int w, unsigned int h, term_attr_t attr) {
+static void fill(void *ctx, unsigned int x, unsigned int y, unsigned int w, unsigned int h,
+                 term_attr_t attr) {
     const uint16_t blank = cell(' ', attr);
     for (unsigned int r = y; r < y + h; r++) {
         for (unsigned int i = r * COLS + x; i < r * COLS + x + w; i++) {
@@ -146,7 +149,7 @@ static void scroll_screen_up(uint16_t blank) {
 }
 
 /* rows top through bottom up by n, down for n < 0 */
-static void scroll(unsigned int top, unsigned int bottom, int n, term_attr_t attr) {
+static void scroll(void *ctx, unsigned int top, unsigned int bottom, int n, term_attr_t attr) {
     const uint16_t blank = cell(' ', attr);
     if (top == 0 && bottom == ROWS - 1 && n > 0) {
         for (int i = 0; i < n; i++) {
@@ -175,28 +178,33 @@ static void scroll(unsigned int top, unsigned int bottom, int n, term_attr_t att
     }
 }
 
-static void cursor(unsigned int x, unsigned int y, bool visible) {
+static void cursor(void *ctx, unsigned int x, unsigned int y, bool visible) {
     curr_x = x;
     curr_y = y;
     cursor_visible = visible;
     update_cursor();
 }
 
-static void newline(void) {
-    if (curr_y == ROWS - 1) {
-        scroll(0, ROWS - 1, 1, default_attr);
-    } else {
-        curr_y++;
-    }
-}
+static const term_emu_ops_t ops = {
+    .put = put,
+    .fill = fill,
+    .scroll = scroll,
+    .cursor = cursor,
+};
 
 void vga_console_init(void) {
-    fill(0, 0, COLS, ROWS, default_attr);
+    fill(NULL, 0, 0, COLS, ROWS, default_attr);
     origin = 0;
     vram_copy(0, CELLS);
     crtc_write16(CRTC_START_HI, CRTC_START_LO, 0);
-    cursor(0, 0, true);
+    term_emu_init(&emu, &ops, NULL, COLS, ROWS);
     console_initialized = true;
+}
+
+void vga_console_reset(void) {
+    if (console_initialized) {
+        term_emu_reset(&emu);
+    }
 }
 
 void vga_console_suspend(void) {
@@ -208,6 +216,9 @@ void vga_console_resume(void) {
     origin = 0;
     vram_copy(0, CELLS);
     crtc_write16(CRTC_START_HI, CRTC_START_LO, 0);
+    // where output stands, which may have moved by printing while suspended
+    curr_x = emu.x < COLS ? emu.x : COLS - 1;
+    curr_y = emu.y < ROWS ? emu.y : ROWS - 1;
     update_cursor();
 }
 
@@ -217,40 +228,12 @@ bool vga_console_present(void) {
 
 void vga_console_sync_cursor(void) {
     if (cursor_dirty) {
+        curr_x = emu.x < COLS ? emu.x : COLS - 1;
+        curr_y = emu.y < ROWS ? emu.y : ROWS - 1;
         update_cursor();
     }
 }
 
 void vga_console_putc(char c) {
-    switch (c) {
-        case '\t':
-            curr_x = (curr_x + TAB_WIDTH) & ~(TAB_WIDTH - 1);
-            if (curr_x >= COLS) {
-                curr_x = 0;
-                newline();
-            }
-            break;
-        case '\r':
-            curr_x = 0;
-            break;
-        case '\n':
-            newline();
-            update_cursor();
-            return;
-        case '\b':
-            if (curr_x > 0) {
-                curr_x--;
-                put(curr_x, curr_y, ' ', default_attr);
-            }
-            break;
-        default:
-            put(curr_x, curr_y, (uint8_t)c, default_attr);
-            if (++curr_x == COLS) {
-                curr_x = 0;
-                newline();
-            }
-            break;
-    }
-
-    cursor_dirty = true;
+    term_emu_putc(&emu, (uint8_t)c);
 }

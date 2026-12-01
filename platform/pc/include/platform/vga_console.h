@@ -10,7 +10,7 @@
 #include <stdbool.h>
 #include <lk/compiler.h>
 
-// Simple interface for the VGA text mode console.
+// The VGA text mode console: a VT100 subset, see lib/term/emu.h.
 
 __BEGIN_CDECLS
 
@@ -23,7 +23,12 @@ void vga_console_putc(char c);
 void vga_console_suspend(void);
 void vga_console_resume(void);
 
-// Move the hardware cursor to the output position, which putc only does at newlines.
+// Move the hardware cursor to the output position. Cursor movements and newlines place it
+// at once; printing alone does not.
 void vga_console_sync_cursor(void);
+
+// Back to a sane terminal state (no partial escape sequence, full scrolling region, default
+// colours, cursor shown) without changing what is on the screen. For the panic shell.
+void vga_console_reset(void);
 
 __END_CDECLS

@@ -10,7 +10,9 @@
 #include <lk/debug.h>
 #include <lk/err.h>
 #include <platform.h>
+#include <platform/fb_console.h>
 #include <platform/keyboard.h>
+#include <platform/vga_console.h>
 
 #if WITH_LIB_ACPI
 #include <lib/acpi.h>
@@ -68,6 +70,11 @@ static void pc_shutdown(void) {
 }
 
 void platform_halt(platform_halt_action suggested_action, platform_halt_reason reason) {
+    // whatever a full-screen program left on the screen, the panic shell and any messages
+    // from here on need plain output
+    if (!fb_console_present() && vga_console_present()) {
+        vga_console_reset();
+    }
     dprintf(INFO, "pc: halt action %s, reason %s\n", platform_halt_action_string(suggested_action),
             platform_halt_reason_string(reason));
     platform_halt_default(suggested_action, reason, &pc_reboot, &pc_shutdown);
