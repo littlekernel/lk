@@ -6,6 +6,7 @@ MODULE_SRCS += $(LOCAL_DIR)/virtio-net.cpp
 
 MODULE_DEPS += \
 	dev/virtio \
+	lib/libcpp \
 	lib/minip
 
 include make/module.mk

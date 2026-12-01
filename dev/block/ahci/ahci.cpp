@@ -29,7 +29,6 @@
 
 #include "ahci.h"
 
-#include <arch/atomic.h>
 #include <dev/bus/pci.h>
 #include <kernel/event.h>
 #include <kernel/thread.h>
@@ -49,7 +48,7 @@
 
 #define LOCAL_TRACE 0
 
-int ahci::global_count_ = 0;
+std::atomic<int> ahci::global_count_{0};
 
 constexpr bool use_threaded_probe = false;
 
@@ -75,7 +74,7 @@ status_t ahci::init_device(pci_location_t loc) {
     }
 
     // allocate a unit number
-    unit_ = atomic_add(&global_count_, 1);
+    unit_ = global_count_.fetch_add(1, std::memory_order_relaxed);
     dprintf(INFO, "ahci%d: found at %s\n", unit_, pci_loc_string(loc_, str));
 
     // map bar 5, main memory mapped register interface, 4K

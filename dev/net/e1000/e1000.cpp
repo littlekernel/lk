@@ -5,7 +5,7 @@
 // license that can be found in the LICENSE file or at
 // https://opensource.org/licenses/MIT
 
-#include <arch/atomic.h>
+#include <atomic>
 #include <arch/ops.h>
 #include <dev/bus/pci.h>
 #include <kernel/event.h>
@@ -131,7 +131,7 @@ class e1000 {
     static void rx_buf_free_cb(void *buf, void *arg, bool reschedule);
 
     // counter of configured deices
-    static volatile int global_count_;
+    static std::atomic<int> global_count_;
     int unit_ = 0;
 
     // main spinlock
@@ -166,7 +166,7 @@ class e1000 {
     pktbuf_t *tx_pktbuf_[txring_len] = {};
 };
 
-volatile int e1000::global_count_ = 0;
+std::atomic<int> e1000::global_count_{0};
 #if LK_DEBUGLEVEL >= 2
 e1000 *e1000::instances_[8] = {};
 #endif
@@ -504,7 +504,7 @@ status_t e1000::init_device(pci_location_t loc, const e1000_id_features *id) {
     }
 
     // allocate a unit number
-    unit_ = atomic_add(&global_count_, 1);
+    unit_ = global_count_.fetch_add(1, std::memory_order_relaxed);
 
     // map bar 0, main memory mapped register interface, 128KB
     snprintf(str, sizeof(str), "e1000 %d bar0", unit_);
