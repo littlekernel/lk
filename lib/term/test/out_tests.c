@@ -71,11 +71,13 @@ static bool sequences(void) {
     term_out_reset_scroll_region(&o);
     term_out_cursor_visible(&o, false);
     term_out_index(&o);
+    term_out_alt_screen(&o, true);
+    term_out_alt_screen(&o, false);
     EXPECT_EQ(0, s.writes, "nothing written before the flush");
     term_out_flush(&o);
     EXPECT_EQ(1, s.writes, "one write per flush");
     EXPECT_STR("\x1b[1;1H\x1b[24;80H\x1b[K\x1b[5X\x1b[2;22r\x1b[r\x1b[?25l\x1b"
-               "D",
+               "D\x1b[?1049h\x1b[?1049l",
                s.data);
 
     term_out_flush(&o);

@@ -90,6 +90,10 @@ void term_out_attr(term_out_t *o, term_attr_t attr);
 
 void term_out_cursor_visible(term_out_t *o, bool visible);
 
+// Switch to the alternate screen and back. Leaving it restores what was on the terminal
+// before, cursor included; terminals without one ignore the request.
+void term_out_alt_screen(term_out_t *o, bool on);
+
 // Forget the terminal's assumed attribute, after something else may have written to it.
 void term_out_invalidate(term_out_t *o);
 

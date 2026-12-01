@@ -146,6 +146,10 @@ void term_out_cursor_visible(term_out_t *o, bool visible) {
     term_out_puts(o, visible ? "\x1b[?25h" : "\x1b[?25l");
 }
 
+void term_out_alt_screen(term_out_t *o, bool on) {
+    term_out_puts(o, on ? "\x1b[?1049h" : "\x1b[?1049l");
+}
+
 void term_out_invalidate(term_out_t *o) {
     o->attr_known = false;
 }
