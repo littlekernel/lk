@@ -10,11 +10,11 @@
 #include "arch/riscv/mmu.h"
 
 #include <assert.h>
+#include <atomic>
 #include <string.h>
 #include <lk/debug.h>
 #include <lk/err.h>
 #include <lk/trace.h>
-#include <arch/atomic.h>
 #include <arch/ops.h>
 #include <arch/mmu.h>
 #include <arch/riscv.h>
@@ -101,7 +101,7 @@ uint16_t kernel_asid() {
 // has joined the scheduler yet: the shootdowns go to these. A cpu adds itself
 // just before it leaves the boot trampoline for kernel_pgtable, and never
 // leaves.
-mp_cpu_mask_t riscv_mmu_cpus;
+static std::atomic<mp_cpu_mask_t> riscv_mmu_cpus;
 
 // flush one asid on every cpu, from interrupt context on the remote ones
 void flush_asid_task(void *arg) {
@@ -216,7 +216,7 @@ void sync_exec_all(mp_sync_task_t fn, void *arg) {
     // between its bit and its switch to the kernel's tables, so either it is
     // in the mask read here or its first walk sees these stores.
     smp_mb();
-    const mp_cpu_mask_t cpus = __atomic_load_n(&riscv_mmu_cpus, __ATOMIC_RELAXED);
+    const mp_cpu_mask_t cpus = riscv_mmu_cpus.load(std::memory_order_relaxed);
     DEBUG_ASSERT(cpus & (1u << arch_curr_cpu_num()));
     DEBUG_ASSERT((mp_get_active_mask() & ~cpus) == 0);
     mp_sync_exec_cpus(cpus, fn, arg);
@@ -302,7 +302,7 @@ status_t arch_mmu_init_aspace(arch_aspace_t *aspace, vaddr_t base, size_t size, 
 
     aspace->magic = RISCV_ASPACE_MAGIC;
     aspace->flags = flags;
-    aspace->active_cpus = 0;
+    atomic_init(&aspace->active_cpus, 0);
     list_initialize(&aspace->pt_list);
     if (flags & ARCH_ASPACE_FLAG_KERNEL) {
         // kernel aspace is special and should be constructed once
@@ -375,7 +375,7 @@ status_t arch_mmu_destroy_aspace(arch_aspace_t *aspace) {
         // no cpu may still be running on these tables, and every mapping must
         // already be gone: unmapping is what reclaims the lower tables, so only
         // the root should be left
-        DEBUG_ASSERT(__atomic_load_n(&aspace->active_cpus, __ATOMIC_RELAXED) == 0);
+        DEBUG_ASSERT(arch_aspace_active_cpus(aspace) == 0);
         for (uint i = 0; i < kernel_start_index; i++) {
             DEBUG_ASSERT_MSG(aspace->pt_virt[i] == 0, "user root entry %u still %#lx\n", i, aspace->pt_virt[i]);
         }
@@ -1034,11 +1034,13 @@ void arch_mmu_context_switch(arch_aspace_t *old_aspace, arch_aspace_t *aspace) {
     }
 
     if (old_aspace) {
-        __UNUSED int prev = atomic_add(&old_aspace->active_cpus, -1);
+        __UNUSED int prev =
+            atomic_fetch_sub_explicit(&old_aspace->active_cpus, 1, memory_order_relaxed);
         DEBUG_ASSERT(prev > 0);
     }
     if (aspace) {
-        __UNUSED int prev = atomic_add(&aspace->active_cpus, 1);
+        __UNUSED int prev =
+            atomic_fetch_add_explicit(&aspace->active_cpus, 1, memory_order_relaxed);
         DEBUG_ASSERT(prev < SMP_MAX_CPUS);
     }
 }
@@ -1057,7 +1059,7 @@ void riscv_mmu_init_secondaries() {
     // covers a secondary that is not yet active. The fence pairs with the one
     // in sync_exec_all(): either the other side reads this bit, or the first
     // walk below sees the other side's page table stores.
-    __atomic_fetch_or(&riscv_mmu_cpus, 1u << arch_curr_cpu_num(), __ATOMIC_RELAXED);
+    riscv_mmu_cpus.fetch_or(1u << arch_curr_cpu_num(), std::memory_order_relaxed);
     smp_mb();
 
     // switch to the proper kernel pgtable, with the trampoline parts unmapped.

@@ -7,7 +7,6 @@
  */
 
 #include <arch/arm64/mmu.h>
-#include <arch/atomic.h>
 #include <assert.h>
 #include <kernel/vm.h>
 #include <kernel/vm/asid.h>
@@ -832,7 +831,7 @@ status_t arch_mmu_init_aspace(arch_aspace_t *aspace, vaddr_t base, size_t size, 
     DEBUG_ASSERT(base + size - 1 > base);
 
     aspace->flags = flags;
-    aspace->active_cpus = 0;
+    atomic_init(&aspace->active_cpus, 0);
     if (flags & ARCH_ASPACE_FLAG_KERNEL) {
         /* at the moment we can only deal with address spaces as globally defined */
         DEBUG_ASSERT(base == ~0UL << MMU_KERNEL_SIZE_SHIFT);
@@ -898,7 +897,7 @@ status_t arch_mmu_destroy_aspace(arch_aspace_t *aspace) {
 
     /* no cpu may still be walking these tables, and every mapping must already be
      * gone: unmapping is what frees the lower level tables */
-    DEBUG_ASSERT(__atomic_load_n(&aspace->active_cpus, __ATOMIC_RELAXED) == 0);
+    DEBUG_ASSERT(arch_aspace_active_cpus(aspace) == 0);
     DEBUG_ASSERT(page_table_is_clear(aspace->tt_virt, MMU_USER_PAGE_SIZE_SHIFT));
 
     /* Drop whatever the TLBs still hold under this asid on every cpu, walk cache
@@ -976,11 +975,13 @@ void arch_mmu_context_switch(arch_aspace_t *old_aspace, arch_aspace_t *aspace) {
     }
 
     if (old_aspace) {
-        __UNUSED int prev = atomic_add(&old_aspace->active_cpus, -1);
+        __UNUSED int prev =
+            atomic_fetch_sub_explicit(&old_aspace->active_cpus, 1, memory_order_relaxed);
         DEBUG_ASSERT(prev > 0);
     }
     if (aspace) {
-        __UNUSED int prev = atomic_add(&aspace->active_cpus, 1);
+        __UNUSED int prev =
+            atomic_fetch_add_explicit(&aspace->active_cpus, 1, memory_order_relaxed);
         DEBUG_ASSERT(prev < SMP_MAX_CPUS);
     }
 }
