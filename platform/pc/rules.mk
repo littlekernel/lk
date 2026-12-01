@@ -32,6 +32,7 @@ MODULE_SRCS += \
     $(LOCAL_DIR)/fb_console.c \
     $(LOCAL_DIR)/hpet.c \
     $(LOCAL_DIR)/interrupts.c \
+    $(LOCAL_DIR)/kbd_decode.c \
     $(LOCAL_DIR)/keyboard.c \
     $(LOCAL_DIR)/mp.c \
     $(LOCAL_DIR)/mp-boot.S \

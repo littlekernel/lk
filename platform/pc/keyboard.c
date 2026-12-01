@@ -18,6 +18,7 @@
 #include <platform.h>
 #include <platform/interrupts.h>
 #include <platform/pc.h>
+#include <platform/pc/kbd_decode.h>
 #include <platform/timer.h>
 #include <platform/vga_console.h>
 #include <sys/types.h>
@@ -88,105 +89,16 @@ static inline void delay(lk_time_t delay) {
     while (start + delay > current_time());
 }
 
-/* scancodes we want to do something with that don't translate via table */
-#define SCANCODE_LSHIFT 0x2a
-#define SCANCODE_RSHIFT 0x36
-
-/* scancode translation tables */
-// clang-format off
-static const int KeyCodeSingleLower[] = {
-// 0    1    2    3    4    5    6    7    8    9    A    B    C    D    E    F
-    -1,  -1, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '=','\b','\t', // 0
-        'q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', '[', ']','\n',  -1, 'a', 's', // 1
-        'd', 'f', 'g', 'h', 'j', 'k', 'l', ';','\'', '`',  -1,'\\', 'z', 'x', 'c', 'v', // 2
-        'b', 'n', 'm', ',', '.', '/',  -1, '*',  -1, ' ',  -1,  -1,  -1,  -1,  -1,  -1, // 3
-        -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1, // 4
-        -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1, // 5
-        -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1, // 6
-        -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1, // 7
-    };
-
-static const int KeyCodeMultiLower[] = {
-// 0    1    2    3    4    5    6    7    8    9    A    B    C    D    E    F
-    -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1, // 0
-        -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1, // 1
-        -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1, // 2
-        -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1, // 3
-        -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1, // 4
-        -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1, // 5
-        -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1, // 6
-        -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1, // 7
-    };
-
-static const int KeyCodeSingleUpper[] = {
-// 0    1    2    3    4    5    6    7    8    9    A    B    C    D    E    F
-    -1,  -1, '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '_', '+','\b','\t', // 0
-        'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', '{', '}','\n',  -1, 'A', 'S', // 1
-        'D', 'F', 'G', 'H', 'J', 'K', 'L', ':', '"', '~',  -1, '|', 'Z', 'X', 'C', 'V', // 2
-        'B', 'N', 'M', '<', '>', '?',  -1, '*',  -1, ' ',  -1,  -1,  -1,  -1,  -1,  -1, // 3
-        -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1, // 4
-        -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1, // 5
-        -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1, // 6
-        -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1, // 7
-    };
-
-static const int KeyCodeMultiUpper[] = {
-// 0    1    2    3    4    5    6    7    8    9    A    B    C    D    E    F
-    -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1, // 0
-        -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1, // 1
-        -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1, // 2
-        -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1, // 3
-        -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1, // 4
-        -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1, // 5
-        -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1, // 6
-        -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1, // 7
-    };
-// clang-format on
-
-/*
- * state key flags
- */
-static bool key_lshift;
-static bool key_rshift;
-
 static cbuf_t *key_buf;
 static bool keyboard_present;
 
-// the character a scancode makes, or -1 for none; tracks the shift keys
-static int i8042_decode_scode(uint8_t scode) {
-    static int lastCode = 0;
-    int keyCode;
-    uint8_t keyUpBit;
+// decoder state, shared by the interrupt and the polled path; only one runs at a time
+static struct pc_kbd kbd;
 
-    bool multi = lastCode == 0xe0;
-
-    // save the key up event bit
-    keyUpBit = scode & 0x80;
-    scode &= 0x7f;
-
-    if (scode == SCANCODE_LSHIFT) {
-        key_lshift = !keyUpBit;
-    }
-
-    if (scode == SCANCODE_RSHIFT) {
-        key_rshift = !keyUpBit;
-    }
-
-    if (key_lshift || key_rshift) {
-        keyCode = multi ? KeyCodeMultiUpper[scode] : KeyCodeSingleUpper[scode];
-    } else {
-        keyCode = multi ? KeyCodeMultiLower[scode] : KeyCodeSingleLower[scode];
-    }
-
-    /*printf_xy(71, 3, BLUE, "%02x%02x %c %c%c", multi ? lastCode : 0, scode,
-        keyCode != -1 ? (char) keyCode : ' ', key_lshift ? 'L' : ' ',
-        key_rshift ? 'R' : ' ');*/
-
-    // update the last received code
-    lastCode = scode;
-
-    return keyUpBit ? -1 : keyCode;
-}
+// the rest of a sequence the polled path has handed out a byte of
+static char poll_pending[PC_KBD_MAX_SEQ];
+static size_t poll_len;
+static size_t poll_pos;
 
 static int i8042_wait_read(void) {
     int i = 0;
@@ -272,10 +184,12 @@ static enum handler_return i8042_interrupt(void *arg) {
     }
     // exit_critical_section();
 
-    if (str & I8042_STR_OBF) {
-        const int c = i8042_decode_scode(data);
-        if (c >= 0) {
-            cbuf_write_char(key_buf, (char)c, false);
+    if ((str & I8042_STR_OBF) && !(str & I8042_STR_AUXDATA)) { // not the mouse's
+        char seq[PC_KBD_MAX_SEQ];
+        const size_t n = pc_kbd_decode(&kbd, data, seq);
+        // a whole sequence or nothing, so a full buffer never leaves half an escape sequence
+        if (n > 0 && cbuf_space_avail(key_buf) >= n) {
+            cbuf_write(key_buf, seq, n, false);
         }
         resched = true;
     }
@@ -294,6 +208,10 @@ int platform_poll_key(char *c) {
     if (!keyboard_present) {
         return ERR_NOT_READY;
     }
+    if (poll_pos < poll_len) {
+        *c = poll_pending[poll_pos++];
+        return 0;
+    }
     const uint8_t str = i8042_read_status();
     if (!(str & I8042_STR_OBF)) {
         return ERR_NOT_READY;
@@ -302,11 +220,12 @@ int platform_poll_key(char *c) {
     if (str & I8042_STR_AUXDATA) {
         return ERR_NOT_READY; // mouse
     }
-    const int key = i8042_decode_scode(data);
-    if (key < 0) {
+    poll_len = pc_kbd_decode(&kbd, data, poll_pending);
+    poll_pos = 0;
+    if (poll_len == 0) {
         return ERR_NOT_READY;
     }
-    *c = (char)key;
+    *c = poll_pending[poll_pos++];
     return 0;
 }
 
