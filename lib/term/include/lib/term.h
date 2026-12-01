@@ -13,6 +13,10 @@
  *
  *   lib/term/parser.h   escape sequence parser shared by input and output
  *   lib/term/keys.h     key decoder for input from a terminal
+ *   lib/term/out.h      buffered output of cursor, erase, region and attribute sequences
+ *   lib/term/attr.h     colours and attributes
  */
+#include <lib/term/attr.h>
 #include <lib/term/keys.h>
+#include <lib/term/out.h>
 #include <lib/term/parser.h>

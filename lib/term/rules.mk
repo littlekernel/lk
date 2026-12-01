@@ -4,7 +4,11 @@ MODULE := $(LOCAL_DIR)
 
 MODULE_SRCS += \
 	$(LOCAL_DIR)/keys.c \
+	$(LOCAL_DIR)/out.c \
 	$(LOCAL_DIR)/parser.c
+
+MODULE_DEPS += \
+	lib/io
 
 MODULE_OPTIONS := extra_warnings test
 
