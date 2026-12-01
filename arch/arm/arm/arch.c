@@ -10,10 +10,10 @@
 #include <stdlib.h>
 #include <lk/err.h>
 #include <lk/trace.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <lk/reg.h>
 #include <arch.h>
-#include <arch/atomic.h>
 #include <arch/ops.h>
 #include <arch/mmu.h>
 #include <arch/arm.h>
@@ -53,7 +53,7 @@ static void spinlock_test_secondary(void);
 #if WITH_SMP
 /* smp boot lock */
 spin_lock_t arm_boot_cpu_lock = 1;
-volatile int secondaries_to_init = 0;
+static _Atomic(int) secondaries_to_init;
 #endif
 
 void arch_early_init(void) {
@@ -106,20 +106,21 @@ void arch_init(void) {
 #if ARM_CPU_CORTEX_A9
     addr_t scu_base = arm_read_cbar();
     uint32_t scu_config = *REG32(scu_base + 4);
-    secondaries_to_init = scu_config & 0x3;
+    int secondaries = scu_config & 0x3;
 #elif ARM_CPU_CORTEX_A7 || ARM_CPU_CORTEX_A15
     uint32_t l2ctlr = arm_read_l2ctlr();
-    secondaries_to_init = (l2ctlr >> 24);
+    int secondaries = (l2ctlr >> 24);
 #else
-    secondaries_to_init = SMP_MAX_CPUS - 1; /* TODO: get count from somewhere else, or add cpus as they boot */
+    int secondaries = SMP_MAX_CPUS - 1; /* TODO: get count from somewhere else, or add cpus as they boot */
 #endif
+    atomic_store_explicit(&secondaries_to_init, secondaries, memory_order_relaxed);
 
-    lk_init_secondary_cpus(secondaries_to_init);
+    lk_init_secondary_cpus(secondaries);
 
     /* in platforms where the cpus have already been started, go ahead and wake up all the
      * secondary cpus here.
      */
-    dprintf(SPEW, "releasing %d secondary cpu%c\n", secondaries_to_init, secondaries_to_init != 1 ? 's' : ' ');
+    dprintf(SPEW, "releasing %d secondary cpu%c\n", secondaries, secondaries != 1 ? 's' : ' ');
 
     /* release the secondary cpus */
     spin_unlock(&arm_boot_cpu_lock);
@@ -132,7 +133,7 @@ void arch_init(void) {
      * temporary boot mappings
      * TODO: find a cleaner way to do this than this #define
      */
-    while (secondaries_to_init > 0) {
+    while (atomic_load_explicit(&secondaries_to_init, memory_order_relaxed) > 0) {
         __asm__ volatile("wfe");
     }
 #endif
@@ -176,7 +177,7 @@ void arm_secondary_entry(uint asm_cpu_num) {
     dprintf(INFO, "ARM: secondary cpu %u started\n", arch_curr_cpu_num());
 
     /* we're done, tell the main cpu we're up */
-    atomic_add(&secondaries_to_init, -1);
+    atomic_fetch_sub_explicit(&secondaries_to_init, 1, memory_order_relaxed);
     // sev is not a memory access, so only a dsb has the store visible before the boot cpu wakes
     DSB;
     __asm__ volatile("sev");

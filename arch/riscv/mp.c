@@ -16,10 +16,10 @@
 #include <lk/err.h>
 #include <lk/init.h>
 #include <lk/main.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include <arch/atomic.h>
 #include <arch/ops.h>
 #include <arch/mp.h>
 #include <arch/riscv/clint.h>
@@ -34,7 +34,7 @@
 static uint cpu_to_hart_map[SMP_MAX_CPUS];
 
 // list of IPIs queued per cpu
-static volatile int ipi_data[SMP_MAX_CPUS];
+static _Atomic(int) ipi_data[SMP_MAX_CPUS];
 
 static spin_lock_t boot_cpu_lock = 1;
 
@@ -61,7 +61,7 @@ status_t arch_mp_send_ipi(mp_cpu_mask_t target, mp_ipi_t ipi) {
             // set the ipi_data based on the incoming ipi.
             // NOTE: indexed by cpu number, not hart id, since that is how the
             // receiving side (riscv_software_exception) reads it.
-            atomic_or(&ipi_data[c], (1u << ipi));
+            atomic_fetch_or_explicit(&ipi_data[c], 1 << ipi, memory_order_relaxed);
         }
     }
 
@@ -90,7 +90,7 @@ enum handler_return riscv_software_exception(void) {
     // landing in between are both lost. The clear is device output (an MMIO
     // store to the CLINT, or a CSR write), so this needs the o -> rw fence.
     mb();
-    int reason = atomic_swap(&ipi_data[curr_cpu], 0);
+    int reason = atomic_exchange_explicit(&ipi_data[curr_cpu], 0, memory_order_relaxed);
     LTRACEF("cpu %u reason %#x\n", curr_cpu, reason);
 
     enum handler_return ret = INT_NO_RESCHEDULE;
