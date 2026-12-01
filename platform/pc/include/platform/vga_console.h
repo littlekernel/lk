@@ -31,4 +31,7 @@ void vga_console_sync_cursor(void);
 // colours, cursor shown) without changing what is on the screen. For the panic shell.
 void vga_console_reset(void);
 
+// Columns and rows of text.
+void vga_console_size(unsigned int *cols, unsigned int *rows);
+
 __END_CDECLS

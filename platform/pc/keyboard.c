@@ -190,6 +190,7 @@ static enum handler_return i8042_interrupt(void *arg) {
         // a whole sequence or nothing, so a full buffer never leaves half an escape sequence
         if (n > 0 && cbuf_space_avail(key_buf) >= n) {
             cbuf_write(key_buf, seq, n, false);
+            pc_console_input_source(true);
         }
         resched = true;
     }

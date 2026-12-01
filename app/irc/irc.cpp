@@ -10,6 +10,7 @@
 #include <lk/console_cmd.h>
 #include <lk/err.h>
 #include <new>
+#include <platform/debug.h>
 #include <platform/time.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -206,8 +207,7 @@ void client::run() {
 
     term_out_alt_screen(&out_, true);
     term_out_clear_screen(&out_);
-    term_query_size(&out_, &keys_);
-    cpr_deadline_ = current_time() + cpr_timeout;
+    ask_size();
 
     register_nick();
     loop();
@@ -217,6 +217,18 @@ void client::run() {
     term_out_flush(&out_);
 
     stop_threads();
+}
+
+void client::ask_size() {
+    // a pc's own screen knows its size; a serial terminal has to be asked, and answers as input
+    unsigned int cols, rows;
+    if (platform_console_size(&cols, &rows) == NO_ERROR) {
+        term_keys_cancel_cpr(&keys_);
+        set_size(rows, cols);
+        return;
+    }
+    term_query_size(&out_, &keys_);
+    cpr_deadline_ = current_time() + cpr_timeout;
 }
 
 void client::set_size(unsigned int rows, unsigned int cols) {
@@ -314,11 +326,10 @@ void client::handle_key(const term_key_t &k) {
         return;
     }
     if (k.code == TERM_KEY_CHAR && k.mods == TERM_MOD_CTRL && k.ch == 'l') {
-        // redraw, and ask the terminal for its size again in case it changed
+        // redraw, and find out the size again in case it changed
         term_out_invalidate(&out_);
-        term_query_size(&out_, &keys_);
-        cpr_deadline_ = current_time() + cpr_timeout;
         need_full_ = true;
+        ask_size();
         return;
     }
     if (k.code == TERM_KEY_PGUP || k.code == TERM_KEY_PGDN) {

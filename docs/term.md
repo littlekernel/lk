@@ -63,6 +63,11 @@ keeps feeding keys meanwhile, and gives up after about half a second
 doesn't implement the report. There is no notification of a resize; ask again when the user
 asks for a redraw.
 
+A local screen can't answer (the emulator never replies, see below), so a program asks
+`platform_console_size()` first: on a pc it gives the VGA or framebuffer console's size when the
+last input came from the PS/2 keyboard, and declines when it came from the serial port, whose
+terminal is then asked as above.
+
 A report that arrives with nothing waiting for it is dropped, except for `ESC [ 1 ; m R`, which
 is also how xterm sends a modified F3.
 

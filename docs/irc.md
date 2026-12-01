@@ -16,9 +16,10 @@ the connection happen before the screen is taken over, so failures are reported 
 console lines.
 
 Run it from a terminal on the serial console, or on a pc's screen (VGA text or framebuffer) and
-PS/2 keyboard: it needs cursor addressing and colour, and asks the terminal for its size. A
-terminal that doesn't answer, a pc screen among them, gets an 80x24 layout. Ctrl-L redraws and
-asks again, for after the terminal has been resized.
+PS/2 keyboard: it needs cursor addressing and colour. Started from a pc's keyboard it takes the
+size of that screen; otherwise it asks the terminal, and a terminal that doesn't answer gets an
+80x24 layout. Ctrl-L redraws and finds out the size again, for after a terminal has been
+resized.
 
 ## Screen
 

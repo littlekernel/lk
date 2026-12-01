@@ -207,6 +207,11 @@ void vga_console_reset(void) {
     }
 }
 
+void vga_console_size(unsigned int *cols, unsigned int *rows) {
+    *cols = COLS;
+    *rows = ROWS;
+}
+
 void vga_console_suspend(void) {
     suspended = true;
 }

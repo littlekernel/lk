@@ -83,6 +83,29 @@ extern uint32_t _multiboot2_info;
 #define UART_LSR_DR   (1u << 0)
 #define UART_LSR_THRE (1u << 5)
 
+// Whether the console's last input came from the PS/2 keyboard rather than the serial port,
+// which is to say whether the user is looking at the screen; both feed the same input buffer.
+static volatile bool input_from_keyboard;
+
+void pc_console_input_source(bool keyboard) {
+    input_from_keyboard = keyboard;
+}
+
+status_t platform_console_size(unsigned int *cols, unsigned int *rows) {
+    if (!input_from_keyboard) {
+        return ERR_NOT_SUPPORTED;
+    }
+    if (fb_console_present()) {
+        fb_console_size(cols, rows);
+        return NO_ERROR;
+    }
+    if (vga_console_present()) {
+        vga_console_size(cols, rows);
+        return NO_ERROR;
+    }
+    return ERR_NOT_SUPPORTED;
+}
+
 // The receive irq drains everything: ISA irqs are edge triggered, and the uart holds its
 // line up while data remains, so leaving any behind would mean no further interrupt. A
 // line status of all ones is a port that went away, not data.
@@ -96,6 +119,7 @@ static enum handler_return uart_irq_handler(void *arg) {
         }
         unsigned char c = inp(uart_io_port + UART_RBR);
         cbuf_write_char(&console_input_buf, c, false);
+        pc_console_input_source(false);
         resched = true;
     }
 
@@ -156,6 +180,7 @@ static void uart_configure(uint16_t port) {
     uart_io_port = port;
     uart_type = type;
     uart_present = (type != PC_UART_NONE);
+    pc_console_input_source(!uart_present);
     uart_tx_fifo_depth = 1;
     uart_tx_free = 0;
     if (!uart_present) {

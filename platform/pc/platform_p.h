@@ -13,6 +13,9 @@
 extern cbuf_t console_input_buf;
 
 void platform_init_debug_early(void);
+
+// The keyboard (true) or the serial port (false) delivered console input.
+void pc_console_input_source(bool keyboard);
 void platform_init_debug(void);
 
 // 8250 family uart identification, for the console and the legacy device probe

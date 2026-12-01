@@ -119,6 +119,7 @@ class client {
     void handle_byte(uint8_t c);
     void handle_key(const term_key_t &k);
     void handle_socket(ssize_t len);
+    void ask_size();
     void set_size(unsigned int rows, unsigned int cols);
     void set_flag(bool *flag);
     bool take_flag(bool *flag);
