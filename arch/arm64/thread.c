@@ -69,6 +69,10 @@ void arch_thread_initialize(thread_t *t) {
 
     // set the stack pointer
     t->arch.sp = (vaddr_t)frame;
+
+    // No cpu holds this thread's FP state yet. The struct may sit where a dead thread's did,
+    // still named by a cpu's current_fpstate, so current_cpu must match no cpu.
+    t->arch.fpstate.current_cpu = ~0u;
 }
 
 void arch_context_switch(thread_t *oldthread, thread_t *newthread) {
