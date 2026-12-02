@@ -13,7 +13,7 @@ struct fpstate {
     uint64_t    regs[64];
     uint32_t    fpcr;
     uint32_t    fpsr;
-    uint        current_cpu;
+    uint        current_cpu; // the cpu last loaded with this state, ~0u for none
 };
 
 struct arch_thread {
