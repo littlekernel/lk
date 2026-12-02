@@ -68,4 +68,7 @@ MODULE_DEPS += \
 
 endif
 
+# mailbox.c hands out an ARGB 8888 framebuffer
+GFX_FORMATS += ARGB_8888
+
 include make/module.mk

@@ -58,6 +58,13 @@ include make/module.mk
 - Always use `$(LOCAL_DIR)` prefix for source paths
 - Must `include make/module.mk` at end of `rules.mk` to finalize the module definition
 - All MODULE_* variables are cleared after inclusion, preventing leakage between modules
+- A module may also have a `late.mk`, which `engine.mk` includes once every module's
+  `rules.mk` has been parsed. It is for acting on a variable other modules add to, whatever
+  order they were parsed in: `lib/gfx/late.mk` turns the `GFX_FORMATS` that display drivers
+  name into `GFX_FORMAT_ENABLE_*` defines. Anything it adds to `GLOBAL_DEFINES` lands in
+  `config.h` like the rest. It is not a module definition: no `MODULE_*` variables, no
+  `include make/module.mk`, and modules it adds to `MODULES` are not built. See
+  `docs/source_tree_structure.md` for the parse order that makes it necessary.
 - Modules are built as separate ELF .o files and linked into the final kernel image
 - Modules that include any `std::` header must declare `MODULE_DEPS += lib/libcpp` (see `dev/bus/pci/rules.mk`)
 - Modules commonly export their include name space that matches the name of the module.
@@ -593,6 +600,9 @@ and CI passes `-d`, so an undeclared dependency fails the gcc CI matrix.
 3. Implement: `platform_early_init()`, `platform_init()`, `platform_halt()`
 4. Create target in `target/<board>/rules.mk` that includes platform
 5. Create project in `project/<board>-test.mk`
+6. If it provides `display_get_framebuffer()`, name the format it hands out in its
+   `rules.mk` (`GFX_FORMATS += RGB_565`), so a build without tests carries only that format's
+   drawing code
 
 ### Debugging
 
@@ -648,6 +658,15 @@ moved any text the table names, so a link order or relaxation surprise is loud.
   portable C in `lib/libc/string`, compiled into the app under `generic_` names so the baseline
   survives an architecture replacing them. Another implementation is one line in its `ops` table.
   Correctness of the linked routines is `ut libc_string_tests` (`lib/libc/test`).
+- `gfx bench [w h]` (`lib/gfx`, in any build with a display or not) times the drawing primitives
+  on offscreen surfaces of every format. Its clear, scroll and copy columns are mostly
+  `memset`/`memmove`, so it also shows string routine changes in a real workload. Correctness is
+  `ut gfx_tests`.
+- `lib/gfx` builds only the pixel formats named in `GFX_FORMATS`, which display drivers add to
+  in their `rules.mk` (`GFX_FORMATS += RGB_565`); with none named, or `ALL`, it builds every
+  one. `lib/gfx/test` adds `ALL`, so a `-test` project builds and tests every format, while a
+  build without tests (`WITH_TESTS=false`) keeps only its drivers' formats, and with a single
+  one the calls skip the per-format dispatch. `gfx bench` prints "not built" for the rest.
 - `lib/unittest` contains a unit test framework that other libraries can use to define tests.
   - Tests are auto-discovered and run with `ut all` on the command line shell, or automatically
     at boot time via the `lk.autorun` kernel command line variable (see above).

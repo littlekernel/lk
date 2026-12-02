@@ -33,5 +33,9 @@ MODULE_DEPS += \
 
 MODULE_WEAK_DEPS += lib/minip
 
+# lcd.c sets its layer up as ARGB 8888 (it can also hand out RGB 565, if the layer is set
+# up that way)
+GFX_FORMATS += ARGB_8888
+
 include make/module.mk
 

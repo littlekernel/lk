@@ -40,7 +40,33 @@ static struct {
 
     uint32_t front_color;
     uint32_t back_color;
+
+    // rows drawn on since the last flush, in pixels, inclusive
+    bool dirty;
+    uint dirty_start, dirty_end;
 } gfxconsole;
+
+static void gfxconsole_mark_dirty(uint start, uint end) {
+    if (!gfxconsole.dirty) {
+        gfxconsole.dirty = true;
+        gfxconsole.dirty_start = start;
+        gfxconsole.dirty_end = end;
+        return;
+    }
+    if (start < gfxconsole.dirty_start) {
+        gfxconsole.dirty_start = start;
+    }
+    if (end > gfxconsole.dirty_end) {
+        gfxconsole.dirty_end = end;
+    }
+}
+
+static void gfxconsole_draw_char(char c) {
+    font_draw_char(gfxconsole.surface, c, gfxconsole.x * FONT_X, gfxconsole.y * FONT_Y,
+                   gfxconsole.front_color);
+    gfxconsole_mark_dirty(gfxconsole.y * FONT_Y, gfxconsole.y * FONT_Y + FONT_Y - 1);
+    gfxconsole.x++;
+}
 
 static void gfxconsole_putc(char c) {
     static enum { NORMAL,
@@ -59,15 +85,12 @@ static void gfxconsole_putc(char c) {
 
                 gfx_fillrect(gfxconsole.surface, gfxconsole.x * FONT_X, gfxconsole.y * FONT_Y,
                              FONT_X, FONT_Y, gfxconsole.back_color);
-
-                gfx_flush_rows(gfxconsole.surface, gfxconsole.y * FONT_Y,
-                               (gfxconsole.y * FONT_Y) + FONT_Y);
+                gfxconsole_mark_dirty(gfxconsole.y * FONT_Y, gfxconsole.y * FONT_Y + FONT_Y - 1);
             } else if (c == 0x1b) {
                 p_num = 0;
                 state = ESCAPE;
             } else {
-                font_draw_char(gfxconsole.surface, c, gfxconsole.x * FONT_X, gfxconsole.y * FONT_Y, gfxconsole.front_color);
-                gfxconsole.x++;
+                gfxconsole_draw_char(c);
             }
             break;
         }
@@ -83,8 +106,7 @@ static void gfxconsole_putc(char c) {
             } else if (c == '[') {
                 // eat this character
             } else {
-                font_draw_char(gfxconsole.surface, c, gfxconsole.x * FONT_X, gfxconsole.y * FONT_Y, gfxconsole.front_color);
-                gfxconsole.x++;
+                gfxconsole_draw_char(c);
                 state = NORMAL;
             }
             break;
@@ -100,13 +122,19 @@ static void gfxconsole_putc(char c) {
         gfx_copyrect(gfxconsole.surface, 0, FONT_Y, gfxconsole.surface->width, gfxconsole.surface->height - FONT_Y - gfxconsole.extray, 0, 0);
         gfxconsole.y--;
         gfx_fillrect(gfxconsole.surface, 0, gfxconsole.surface->height - FONT_Y - gfxconsole.extray, gfxconsole.surface->width, FONT_Y, gfxconsole.back_color);
-        gfx_flush(gfxconsole.surface);
+        gfxconsole_mark_dirty(0, gfxconsole.surface->height - 1);
     }
 }
 
 void gfxconsole_print_callback(print_callback_t *cb, const char *str, size_t len) {
     for (size_t i = 0; i < len; i++) {
         gfxconsole_putc(str[i]);
+    }
+
+    // one flush for the whole string, before returning, so a panic's output still shows
+    if (gfxconsole.dirty) {
+        gfx_flush_rows(gfxconsole.surface, gfxconsole.dirty_start, gfxconsole.dirty_end);
+        gfxconsole.dirty = false;
     }
 }
 
@@ -163,6 +191,9 @@ void gfxconsole_start_on_display(void) {
     }
 
     gfx_surface *s = gfx_create_surface_from_display(&fb);
+    if (!s) {
+        return;
+    }
     gfxconsole_start(s);
     started = true;
 }

@@ -110,7 +110,7 @@ Longer documentation, indexed in [index.md](index.md).
 
 - `makefile` - entry point; re-invokes make on `engine.mk` with the search paths
 - `engine.mk` - core build engine: project, target, platform and arch resolution, toolchain
-  selection, global flags
+  selection, global flags; includes every module's `rules.mk`, then any `late.mk`
 - `make/` - the shared machinery: `module.mk` (module definition), `compile.mk`,
   `build.mk` (final link), `macros.mk`, `recurse.mk`, `help.mk`
 - `local.mk` - optional, untracked, silently included for local settings
@@ -145,3 +145,33 @@ include make/module.mk
 
 Only modules reachable from the project's list are built. A module's `include/` directory
 is added to the global include path.
+
+### Parse order and `late.mk`
+
+`make/recurse.mk` includes modules in passes: every module named so far, in sorted order,
+then every module those added to `MODULES` that hasn't been read yet, until no new ones
+appear. So a dependency is usually read after the module naming it, but not when another
+module, or the project's own list, pulled it in earlier, and there is no ordering between
+modules on different branches of the tree.
+
+That matters for a variable that many modules add to and one module acts on. When the acting
+module's `rules.mk` runs, the modules adding to the variable may not have been read yet. For
+that case a module can have a `late.mk` next to its `rules.mk`. `engine.mk` includes the
+`late.mk` of every module in the build after all of the `rules.mk` files, so it sees the
+variable's final value:
+
+```make
+# dev/virtio/gpu/rules.mk: a display driver names the pixel format it hands out
+GFX_FORMATS += RGB_x888
+
+# lib/gfx/late.mk: turn the final list into defines (every format if nobody named one)
+GLOBAL_DEFINES += $(addsuffix =1,$(addprefix GFX_FORMAT_ENABLE_,$(GFX_FORMATS)))
+```
+
+A `late.mk` is not a module definition. `MODULE` and the `MODULE_*` variables are empty when
+it runs (`$(GET_LOCAL_DIR)` still gives its own directory), and it must not include
+`make/module.mk`. Modules it adds to `MODULES` are not built, since
+module inclusion is over. What it can do is set global variables. `GLOBAL_DEFINES` is the
+usual one, because `config.h` is written after parsing, so its defines reach every file,
+the module's own included. `late.mk` files are found the same way as `rules.mk` files,
+including modules in out of tree directories, and are read in sorted module order.

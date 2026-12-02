@@ -426,6 +426,10 @@ include top/rules.mk
 # modules in the ALLMODULES list
 include make/recurse.mk
 
+# a module's optional late.mk is included once every module's rules.mk has been parsed, so it
+# can act on a variable other modules add to whatever the order (lib/gfx's GFX_FORMATS)
+-include $(addsuffix /late.mk,$(ALLMODULES))
+
 # add some automatic configuration defines
 GLOBAL_DEFINES += \
 	PROJECT_$(PROJECT)=1 \
