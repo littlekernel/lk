@@ -87,11 +87,15 @@ jobs:
     # (querying clang directly, then falling back to a matching cross-GCC
     # if one happens to be on PATH -- neither is present in this image, so
     # the software fallback in lib/libc kicks in for 32-bit targets).
+    - name: install clang
+      uses: ./.github/actions/apt-install
+      with:
+        packages: clang-${{ matrix.toolchain-ver }} lld-${{ matrix.toolchain-ver }}
+        recommends: true
+
     - name: compute toolchain
       shell: bash
       run: |
-        env -i DEBIAN_FRONTEND=noninteractive sudo apt-get update
-        sudo apt-get install -y clang-${{ matrix.toolchain-ver }} lld-${{ matrix.toolchain-ver }}
         echo "CLANG_BINDIR=/usr/lib/llvm-${{ matrix.toolchain-ver }}/bin" >> $GITHUB_ENV
         cat "$GITHUB_ENV"
 
@@ -102,9 +106,9 @@ jobs:
         make -j $(nproc)
     - name: qemu
       if: ${{ matrix.project == 'qemu-virt-arm64-test' }}
-      shell: bash
-      run: |
-        env -i DEBIAN_FRONTEND=noninteractive sudo apt-get install -y --no-install-recommends qemu-system-arm expect
+      uses: ./.github/actions/apt-install
+      with:
+        packages: qemu-system-arm expect
     - name: uefi unittest
       if: ${{ matrix.project == 'qemu-virt-arm64-test' }}
       shell: bash
@@ -139,11 +143,15 @@ jobs:
     - name: checkout
       uses: actions/checkout@v6
 
+    - name: install clang
+      uses: ./.github/actions/apt-install
+      with:
+        packages: clang-${{ env.TOOLCHAIN_VER }} lld-${{ env.TOOLCHAIN_VER }}
+        recommends: true
+
     - name: compute toolchain
       shell: bash
       run: |
-        env -i DEBIAN_FRONTEND=noninteractive sudo apt-get update
-        sudo apt-get install -y clang-${{ env.TOOLCHAIN_VER }} lld-${{ env.TOOLCHAIN_VER }}
         echo "CLANG_BINDIR=/usr/lib/llvm-${{ env.TOOLCHAIN_VER }}/bin" >> $GITHUB_ENV
 
     - name: build
@@ -152,9 +160,9 @@ jobs:
         make -j $(nproc)
 
     - name: qemu
-      shell: bash
-      run: |
-        env -i DEBIAN_FRONTEND=noninteractive sudo apt-get install -y --no-install-recommends qemu-system-arm expect
+      uses: ./.github/actions/apt-install
+      with:
+        packages: qemu-system-arm expect
 
     - name: uefi unittest
       shell: bash
