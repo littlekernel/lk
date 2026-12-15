@@ -4,6 +4,7 @@
 #include <lib/unittest.h>
 #include <uefi/boot_service.h>
 #include <uefi/guids.h>
+#include <uefi/protocol_table.h>
 #include <uefi/protocols/block_io2_protocol.h>
 #include <uefi/protocols/block_io_protocol.h>
 #include <uefi/protocols/device_path_protocol.h>
@@ -22,11 +23,63 @@
 #include "../boot_service_provider.h"
 #include "../defer.h"
 #include "../memory_protocols.h"
+#include "../protocol_table_priv.h"
 #include "../uefi_platform.h"
+
+// Protocols of the tests' own, each with a row from lib/uefi and one from the
+// platform. The names say which of the two is written first, since a search
+// that took the first match would get one of them right.
+constexpr EfiGuid UEFI_TEST_DEFAULT_FIRST_GUID = {
+    0x5e33a67e,
+    0x2cd3,
+    0x4ea0,
+    {0xac, 0x91, 0x04, 0xb1, 0x65, 0x8a, 0xa4, 0xb6}};
+constexpr EfiGuid UEFI_TEST_PLATFORM_FIRST_GUID = {
+    0x385a8278,
+    0x9cae,
+    0x40cc,
+    {0x9a, 0xde, 0xc3, 0xb7, 0xe6, 0x55, 0x9f, 0x39}};
+constexpr EfiGuid UEFI_TEST_WITHHELD_GUID = {
+    0x03af5be8,
+    0x6cd4,
+    0x4a43,
+    {0x8a, 0xad, 0x75, 0x59, 0xaf, 0x9e, 0x84, 0x0b}};
+
+namespace {
+
+const int default_interface = 0;
+const int platform_interface = 0;
+
+EfiStatus get_default_interface(const void **intf) {
+  *intf = &default_interface;
+  return EFI_STATUS_SUCCESS;
+}
+
+EfiStatus get_platform_interface(const void **intf) {
+  *intf = &platform_interface;
+  return EFI_STATUS_SUCCESS;
+}
+
+}  // namespace
+
+UEFI_DEFAULT_PROTOCOL(UEFI_TEST_DEFAULT_FIRST_GUID,
+                      .get_instance = get_default_interface);
+UEFI_PROTOCOL(UEFI_TEST_DEFAULT_FIRST_GUID,
+              .get_instance = get_platform_interface);
+
+UEFI_PROTOCOL(UEFI_TEST_PLATFORM_FIRST_GUID,
+              .get_instance = get_platform_interface);
+UEFI_DEFAULT_PROTOCOL(UEFI_TEST_PLATFORM_FIRST_GUID,
+                      .get_instance = get_default_interface);
+
+UEFI_DEFAULT_PROTOCOL(UEFI_TEST_WITHHELD_GUID,
+                      .get_instance = get_default_interface);
+UEFI_PROTOCOL(UEFI_TEST_WITHHELD_GUID);
 
 namespace {
 
 constexpr auto kLocateByProtocol = EFI_LOCATE_HANDLE_SEARCH_TYPE_BY_PROTOCOL;
+constexpr auto kTestProtocol = EFI_OPEN_PROTOCOL_ATTRIBUTE_TEST_PROTOCOL;
 
 // A protocol nothing in the build has heard of.
 constexpr EfiGuid kUnknownProtocolGuid = {
@@ -152,11 +205,7 @@ bool dt_fixup_protocol() {
   ASSERT_EQ(EFI_DT_FIXUP_PROTOCOL_REVISION, fixup->revision);
   ASSERT_TRUE(fixup->fixup == efi_dt_fixup);
 
-  // An application may open the protocol without asking for the interface.
   const EfiBootService services = boot_services();
-  ASSERT_EQ(EFI_STATUS_SUCCESS,
-            services.open_protocol(kAnyHandle, &EFI_DT_FIXUP_PROTOCOL_GUID,
-                                   nullptr, nullptr, nullptr, 0));
   ASSERT_EQ(EFI_STATUS_SUCCESS,
             services.close_protocol(kAnyHandle, &EFI_DT_FIXUP_PROTOCOL_GUID,
                                     nullptr, nullptr));
@@ -299,6 +348,48 @@ bool erase_block_protocol() {
   END_TEST;
 }
 
+// The platform's row for a protocol replaces lib/uefi's, wherever the linker
+// put the two.
+bool platform_replaces_default() {
+  BEGIN_TEST;
+  ASSERT_TRUE(locate<int>(UEFI_TEST_DEFAULT_FIRST_GUID) == &platform_interface);
+  ASSERT_TRUE(locate<int>(UEFI_TEST_PLATFORM_FIRST_GUID) ==
+              &platform_interface);
+  END_TEST;
+}
+
+// A platform row that sets nothing takes lib/uefi's protocol away.
+bool platform_withholds_default() {
+  BEGIN_TEST;
+  const EfiBootService services = boot_services();
+  void *located = nullptr;
+  ASSERT_EQ(EFI_STATUS_NOT_FOUND,
+            services.locate_protocol(&UEFI_TEST_WITHHELD_GUID, nullptr,
+                                     &located));
+  const void *opened = nullptr;
+  ASSERT_EQ(EFI_STATUS_UNSUPPORTED,
+            services.open_protocol(kAnyHandle, &UEFI_TEST_WITHHELD_GUID,
+                                   &opened, nullptr, nullptr, 0));
+  END_TEST;
+}
+
+// OpenProtocol() returns the interface through `intf`. Only a caller that
+// tests for the protocol may leave it out, and the row is asked all the same.
+bool open_without_interface_pointer() {
+  BEGIN_TEST;
+  const EfiBootService services = boot_services();
+  ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
+            services.open_protocol(kAnyHandle, &UEFI_TEST_PLATFORM_FIRST_GUID,
+                                   nullptr, nullptr, nullptr, 0));
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
+            services.open_protocol(kAnyHandle, &UEFI_TEST_PLATFORM_FIRST_GUID,
+                                   nullptr, nullptr, nullptr, kTestProtocol));
+  ASSERT_EQ(EFI_STATUS_UNSUPPORTED,
+            services.open_protocol(kAnyHandle, &UEFI_TEST_WITHHELD_GUID,
+                                   nullptr, nullptr, nullptr, kTestProtocol));
+  END_TEST;
+}
+
 BEGIN_TEST_CASE(uefi_protocol_tests)
 RUN_TEST(protocol_without_provider)
 RUN_TEST(protocols_from_platform_functions)
@@ -310,6 +401,9 @@ RUN_TEST(device_path_protocol)
 RUN_TEST(block_io_protocol)
 RUN_TEST(block_io2_protocol)
 RUN_TEST(erase_block_protocol)
+RUN_TEST(platform_replaces_default)
+RUN_TEST(platform_withholds_default)
+RUN_TEST(open_without_interface_pointer)
 END_TEST_CASE(uefi_protocol_tests)
 
 }  // namespace

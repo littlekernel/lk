@@ -282,6 +282,17 @@ EfiStatus open_protocol(EfiHandle handle, const EfiGuid *protocol, const void **
           fmt_guid(protocol, name_buf, sizeof(name_buf)), handle, agent_handle,
           controller_handle, attr);
 
+  // Only a caller that tests for the protocol may leave `intf` out. A test
+  // asks the row like any other open, so give the row somewhere to put the
+  // interface.
+  const void *unused_intf = nullptr;
+  if (intf == nullptr) {
+    if (attr != EFI_OPEN_PROTOCOL_ATTRIBUTE_TEST_PROTOCOL) {
+      return EFI_STATUS_INVALID_PARAMETER;
+    }
+    intf = &unused_intf;
+  }
+
   const UefiProtocolOps &ops = uefi_protocol_row(protocol).ops;
   if (ops.get_instance != nullptr) {
     return ops.get_instance(intf);
