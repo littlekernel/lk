@@ -66,7 +66,28 @@ zero-address, zero-length placeholder sections. Image allocation is still rounde
 to native pages; all nonempty sections remain bounded by SizeOfImage and must not
 overlap headers or previous sections.
 
-## Protocol tests
+## Protocols
+
+Each protocol an application can ask the boot services for is a row of one
+table, which `LocateProtocol()`, `LocateHandle()`, `OpenProtocol()` and
+`CloseProtocol()` search by GUID. A row is written with
+`UEFI_DEFAULT_PROTOCOL()` in the file that implements the protocol:
+
+```cpp
+UEFI_DEFAULT_PROTOCOL(EFI_BLOCK_IO_PROTOCOL_GUID, .open = open_block_device,
+                      .close = close_block_device,
+                      .list_handles = list_block_devices);
+```
+
+The linker gathers the rows into the `uefi_protocols` section, so nothing
+registers them at run time, and a second row for the same GUID constant does
+not link. `protocol_table_priv.h` describes what a row can set. A row that sets
+neither `get_instance` nor `open` provides nothing: `protocol_table.cpp` has
+such rows for the protocols applications ask for that lib/uefi lacks, which
+gives their GUIDs a name in the logs.
+
+A platform changes what a protocol does by overriding the weak functions behind
+its row. Most of them are declared in `uefi_platform.h`.
 
 The `uefi_protocol_tests` case is part of `ut all`. It asks for each protocol
 lib/uefi provides the way an application does, through `LocateProtocol()`,

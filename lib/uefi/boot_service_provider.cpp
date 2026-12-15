@@ -29,31 +29,14 @@
 #include <sys/types.h>
 #include <uefi/boot_service.h>
 #include <uefi/guids.h>
-#include <uefi/protocols/block_io2_protocol.h>
-#include <uefi/protocols/block_io_protocol.h>
 #include <uefi/protocols/device_path_protocol.h>
-#include <uefi/protocols/dt_fixup_protocol.h>
-#include <uefi/protocols/erase_block_protocol.h>
-#include <uefi/protocols/gbl_efi_avb_protocol.h>
-#include <uefi/protocols/gbl_efi_avf_protocol.h>
-#include <uefi/protocols/gbl_efi_boot_control_protocol.h>
-#include <uefi/protocols/gbl_efi_boot_memory_protocol.h>
-#include <uefi/protocols/gbl_efi_debug_protocol.h>
-#include <uefi/protocols/gbl_efi_fastboot_protocol.h>
-#include <uefi/protocols/gbl_efi_fastboot_transport_protocol.h>
-#include <uefi/protocols/gbl_efi_os_configuration_protocol.h>
-#include <uefi/protocols/load_file2_protocol.h>
 #include <uefi/protocols/loaded_image_protocol.h>
-#include <uefi/protocols/random_number_generator_protocol.h>
-#include <uefi/protocols/simple_text_input_protocol.h>
-#include <uefi/protocols/timestamp.h>
 #include <uefi/types.h>
 
-#include "blockio2_protocols.h"
-#include "blockio_protocols.h"
 #include "events.h"
 #include "io_stack.h"
 #include "memory_protocols.h"
+#include "protocol_table_priv.h"
 #include "uefi_platform.h"
 
 #define LOCAL_TRACE 0
@@ -71,52 +54,6 @@ bool guid_eq(const EfiGuid *a, const EfiGuid &b) {
   return guid_eq(a, &b);
 }
 
-const char *protocol_name(const EfiGuid *protocol) {
-  if (protocol == nullptr) {
-    return nullptr;
-  }
-
-  struct ProtocolGuidName {
-    const EfiGuid *guid;
-    const char *name;
-  };
-  static constexpr ProtocolGuidName kProtocolGuidNames[] = {
-      {&EFI_LOADED_IMAGE_PROTOCOL_GUID, "EFI_LOADED_IMAGE_PROTOCOL_GUID"},
-      {&EFI_DEVICE_PATH_PROTOCOL_GUID, "EFI_DEVICE_PATH_PROTOCOL_GUID"},
-      {&LINUX_EFI_LOADED_IMAGE_FIXED_GUID,
-       "LINUX_EFI_LOADED_IMAGE_FIXED_GUID"},
-      {&EFI_RNG_PROTOCOL_GUID, "EFI_RNG_PROTOCOL_GUID"},
-      {&EFI_TCG2_PROTOCOL_GUID, "EFI_TCG2_PROTOCOL_GUID"},
-      {&EFI_LOAD_FILE2_PROTOCOL_GUID, "EFI_LOAD_FILE2_PROTOCOL_GUID"},
-      {&EFI_BLOCK_IO_PROTOCOL_GUID, "EFI_BLOCK_IO_PROTOCOL_GUID"},
-      {&EFI_BLOCK_IO2_PROTOCOL_GUID, "EFI_BLOCK_IO2_PROTOCOL_GUID"},
-      {&EFI_SIMPLE_TEXT_INPUT_PROTOCOL_GUID,
-       "EFI_SIMPLE_TEXT_INPUT_PROTOCOL_GUID"},
-      {&GBL_EFI_OS_CONFIGURATION_PROTOCOL_GUID,
-       "GBL_EFI_OS_CONFIGURATION_PROTOCOL_GUID"},
-      {&GBL_EFI_BOOT_CONTROL_PROTOCOL_GUID,
-       "GBL_EFI_BOOT_CONTROL_PROTOCOL_GUID"},
-      {&GBL_EFI_AVB_PROTOCOL_GUID, "GBL_EFI_AVB_PROTOCOL_GUID"},
-      {&GBL_EFI_AVF_PROTOCOL_GUID, "GBL_EFI_AVF_PROTOCOL_GUID"},
-      {&GBL_EFI_DEBUG_PROTOCOL_GUID, "GBL_EFI_DEBUG_PROTOCOL_GUID"},
-      {&GBL_EFI_FASTBOOT_PROTOCOL_GUID, "GBL_EFI_FASTBOOT_PROTOCOL_GUID"},
-      {&GBL_EFI_FASTBOOT_TRANSPORT_PROTOCOL_GUID,
-       "GBL_EFI_FASTBOOT_TRANSPORT_PROTOCOL_GUID"},
-      {&EFI_DT_FIXUP_PROTOCOL_GUID, "EFI_DT_FIXUP_PROTOCOL_GUID"},
-      {&EFI_TIMESTAMP_PROTOCOL_GUID, "EFI_TIMESTAMP_PROTOCOL_GUID"},
-      {&GBL_EFI_BOOT_MEMORY_PROTOCOL_GUID, "GBL_EFI_BOOT_MEMORY_PROTOCOL_GUID"},
-      {&EFI_ERASE_BLOCK_PROTOCOL_GUID, "EFI_ERASE_BLOCK_PROTOCOL_GUID"},
-  };
-
-  for (const auto &entry : kProtocolGuidNames) {
-    if (guid_eq(protocol, entry.guid)) {
-      return entry.name;
-    }
-  }
-
-  return nullptr;
-}
-
 EfiStatus open_protocol(EfiHandle handle, const EfiGuid *protocol, const void **intf,
                         EfiHandle agent_handle, EfiHandle controller_handle,
                         EfiOpenProtocolAttributes attr);
@@ -132,7 +69,7 @@ uint64_t guid_data4(const EfiGuid *guid) {
 }
 
 const char *fmt_guid(const EfiGuid *protocol, char *buf, size_t buf_size) {
-  const char *name = protocol_name(protocol);
+  const char *name = uefi_protocol_row(protocol).name;
   if (name != nullptr) {
     return name;
   }
@@ -147,23 +84,14 @@ const char *fmt_guid(const EfiGuid *protocol, char *buf, size_t buf_size) {
 
 EfiStatus unload(EfiHandle handle) { return EFI_STATUS_SUCCESS; }
 
+// A protocol with one interface for the whole system has a single handle: its
+// row in the table.
 EfiHandle singleton_protocol_handle(const EfiGuid *protocol) {
-  static constexpr const EfiGuid *kSingletonGuids[] = {
-      &GBL_EFI_OS_CONFIGURATION_PROTOCOL_GUID,
-      &EFI_DT_FIXUP_PROTOCOL_GUID,
-      &EFI_TIMESTAMP_PROTOCOL_GUID,
-      &GBL_EFI_BOOT_MEMORY_PROTOCOL_GUID,
-      &GBL_EFI_AVB_PROTOCOL_GUID,
-      &GBL_EFI_BOOT_CONTROL_PROTOCOL_GUID,
-      &EFI_RNG_PROTOCOL_GUID,
-  };
-
-  for (const EfiGuid *singleton_guid : kSingletonGuids) {
-    if (guid_eq(protocol, singleton_guid)) {
-      return singleton_guid;
-    }
+  const UefiProtocolRow &row = uefi_protocol_row(protocol);
+  if (row.ops.get_instance == nullptr) {
+    return nullptr;
   }
-  return nullptr;
+  return &row;
 }
 
 EfiStatus handle_protocol(EfiHandle handle, const EfiGuid *protocol,
@@ -210,10 +138,11 @@ EfiStatus locate_handle(EfiLocateHandleSearchType search_type,
     return EFI_STATUS_INVALID_PARAMETER;
   }
 
-  if (guid_eq(protocol, EFI_BLOCK_IO_PROTOCOL_GUID)) {
+  const UefiProtocolOps &ops = uefi_protocol_row(protocol).ops;
+  if (ops.list_handles != nullptr) {
     if (search_type == EFI_LOCATE_HANDLE_SEARCH_TYPE_BY_PROTOCOL) {
       size_t num_handles = *buf_size / sizeof(EfiHandle);
-      const EfiStatus status = list_block_devices(&num_handles, buf);
+      const EfiStatus status = ops.list_handles(&num_handles, buf);
       *buf_size = num_handles * sizeof(EfiHandle);
       return status;
     }
@@ -259,18 +188,8 @@ EfiStatus locate_protocol(const EfiGuid *protocol, void *registration,
   }
 
   char name_buf[64];
-  const char *name = fmt_guid(protocol, name_buf, sizeof(name_buf));
-
-  if (guid_eq(protocol, EFI_RNG_PROTOCOL_GUID)) {
-    printf("%s(%s) is unsupported.\n", __FUNCTION__, name);
-    return EFI_STATUS_UNSUPPORTED;
-  }
-  if (guid_eq(protocol, EFI_TCG2_PROTOCOL_GUID)) {
-    printf("%s(%s) is unsupported.\n", __FUNCTION__, name);
-    return EFI_STATUS_NOT_FOUND;
-  }
-
-  printf("%s(%s) is unsupported\n", __FUNCTION__, name);
+  printf("%s(%s) is unsupported\n", __FUNCTION__,
+         fmt_guid(protocol, name_buf, sizeof(name_buf)));
   return EFI_STATUS_NOT_FOUND;
 }
 
@@ -342,6 +261,19 @@ void restore_tpl(EfiTpl old_tpl) {
   LTRACEF("%zu\n", old_tpl);
 }
 
+EfiStatus open_loaded_image(EfiHandle handle, const void **intf) {
+  auto interface = reinterpret_cast<EfiLoadedImageProtocol *>(
+      uefi_malloc(sizeof(EfiLoadedImageProtocol)));
+  if (interface == nullptr) {
+    return EFI_STATUS_OUT_OF_RESOURCES;
+  }
+  memset(interface, 0, sizeof(*interface));
+  interface->parent_handle = handle;
+  interface->image_base = handle;
+  *intf = interface;
+  return EFI_STATUS_SUCCESS;
+}
+
 EfiStatus open_protocol(EfiHandle handle, const EfiGuid *protocol, const void **intf,
                         EfiHandle agent_handle, EfiHandle controller_handle,
                         EfiOpenProtocolAttributes attr) {
@@ -350,86 +282,12 @@ EfiStatus open_protocol(EfiHandle handle, const EfiGuid *protocol, const void **
           fmt_guid(protocol, name_buf, sizeof(name_buf)), handle, agent_handle,
           controller_handle, attr);
 
-  if (guid_eq(protocol, EFI_LOADED_IMAGE_PROTOCOL_GUID)) {
-    auto interface = reinterpret_cast<EfiLoadedImageProtocol *>(
-        uefi_malloc(sizeof(EfiLoadedImageProtocol)));
-    if (interface == nullptr) {
-      return EFI_STATUS_OUT_OF_RESOURCES;
-    }
-    memset(interface, 0, sizeof(*interface));
-    interface->parent_handle = handle;
-    interface->image_base = handle;
-    *intf = interface;
-    return EFI_STATUS_SUCCESS;
-  } else if (guid_eq(protocol, EFI_DEVICE_PATH_PROTOCOL_GUID)) {
-    return EFI_STATUS_UNSUPPORTED;
-  } else if (guid_eq(protocol, EFI_BLOCK_IO_PROTOCOL_GUID)) {
-    return open_block_device(handle, intf);
-  } else if (guid_eq(protocol, EFI_BLOCK_IO2_PROTOCOL_GUID)) {
-    return open_async_block_device(handle, intf);
-  } else if (guid_eq(protocol, EFI_DT_FIXUP_PROTOCOL_GUID)) {
-    if (intf != nullptr) {
-      EfiDtFixupProtocol *fixup = nullptr;
-      allocate_pool(EFI_MEMORY_TYPE_BOOT_SERVICES_DATA, sizeof(EfiDtFixupProtocol),
-                    reinterpret_cast<void **>(&fixup));
-      if (fixup == nullptr) {
-        return EFI_STATUS_OUT_OF_RESOURCES;
-      }
-      fixup->revision = EFI_DT_FIXUP_PROTOCOL_REVISION;
-      fixup->fixup = efi_dt_fixup;
-      *intf = reinterpret_cast<void *>(fixup);
-    }
-    return EFI_STATUS_SUCCESS;
-  } else if (guid_eq(protocol, GBL_EFI_OS_CONFIGURATION_PROTOCOL_GUID)) {
-    GblEfiOsConfigurationProtocol *config = nullptr;
-    allocate_pool(EFI_MEMORY_TYPE_BOOT_SERVICES_DATA, sizeof(*config),
-                  reinterpret_cast<void **>(&config));
-    if (config == nullptr) {
-      return EFI_STATUS_OUT_OF_RESOURCES;
-    }
-    config->revision = GBL_EFI_OS_CONFIGURATION_PROTOCOL_REVISION;
-    config->fixup_bootconfig = fixup_bootconfig;
-    config->select_device_trees = select_device_trees;
-    config->select_fit_configuration = select_fit_configuration;
-    config->fixup_kernel_commandline = fixup_kernel_commandline;
-    *intf = reinterpret_cast<void *>(config);
-    return EFI_STATUS_SUCCESS;
-  } else if (guid_eq(protocol, EFI_TIMESTAMP_PROTOCOL_GUID)) {
-    EfiTimestampProtocol *ts = reinterpret_cast<EfiTimestampProtocol *>(
-        uefi_malloc(sizeof(EfiTimestampProtocol)));
-    if (ts == nullptr) {
-      return EFI_STATUS_OUT_OF_RESOURCES;
-    }
-    ts->get_timestamp = get_timestamp;
-    ts->get_properties = get_timestamp_properties;
-    *intf = reinterpret_cast<void *>(ts);
-    return EFI_STATUS_SUCCESS;
-  } else if (guid_eq(protocol, EFI_ERASE_BLOCK_PROTOCOL_GUID)) {
-    return open_efi_erase_block_protocol(handle, intf);
-  } else if (guid_eq(protocol, GBL_EFI_BOOT_MEMORY_PROTOCOL_GUID)) {
-    *intf = open_boot_memory_protocol();
-    if (*intf == nullptr) {
-      return EFI_STATUS_OUT_OF_RESOURCES;
-    }
-    return EFI_STATUS_SUCCESS;
-  } else if (guid_eq(protocol, GBL_EFI_AVB_PROTOCOL_GUID)) {
-    *intf = open_gbl_efi_avb_protocol();
-    if (*intf == nullptr) {
-      return EFI_STATUS_OUT_OF_RESOURCES;
-    }
-    return EFI_STATUS_SUCCESS;
-  } else if (guid_eq(protocol, GBL_EFI_BOOT_CONTROL_PROTOCOL_GUID)) {
-    *intf = open_gbl_efi_boot_control_protocol();
-    if (*intf == nullptr) {
-      return EFI_STATUS_OUT_OF_RESOURCES;
-    }
-    return EFI_STATUS_SUCCESS;
-  } else if (guid_eq(protocol, EFI_RNG_PROTOCOL_GUID)) {
-    *intf = open_efi_rng_protocol();
-    if (*intf == nullptr) {
-      return EFI_STATUS_OUT_OF_RESOURCES;
-    }
-    return EFI_STATUS_SUCCESS;
+  const UefiProtocolOps &ops = uefi_protocol_row(protocol).ops;
+  if (ops.get_instance != nullptr) {
+    return ops.get_instance(intf);
+  }
+  if (ops.open != nullptr) {
+    return ops.open(handle, intf);
   }
   return EFI_STATUS_UNSUPPORTED;
 }
@@ -441,19 +299,11 @@ EfiStatus close_protocol(EfiHandle handle, const EfiGuid *protocol,
           fmt_guid(protocol, name_buf, sizeof(name_buf)), handle, agent_handle,
           controller_handle);
 
-  if (guid_eq(protocol, EFI_LOADED_IMAGE_PROTOCOL_GUID)) {
-    return EFI_STATUS_SUCCESS;
-  } else if (guid_eq(protocol, EFI_DEVICE_PATH_PROTOCOL_GUID)) {
-    return EFI_STATUS_SUCCESS;
-  } else if (guid_eq(protocol, EFI_BLOCK_IO_PROTOCOL_GUID)) {
-    // Balance the bio reference taken by open_block_device(); teardown still
-    // reclaims any opens the app never closed.
-    close_tracked_bdev(reinterpret_cast<const char *>(handle));
-    return EFI_STATUS_SUCCESS;
-  } else if (guid_eq(protocol, EFI_DT_FIXUP_PROTOCOL_GUID)) {
-    return EFI_STATUS_SUCCESS;
+  const UefiProtocolOps &ops = uefi_protocol_row(protocol).ops;
+  if (ops.close == nullptr) {
+    return EFI_STATUS_UNSUPPORTED;
   }
-  return EFI_STATUS_UNSUPPORTED;
+  return ops.close(handle);
 }
 
 EfiStatus locate_handle_buffer(EfiLocateHandleSearchType search_type,
@@ -512,6 +362,12 @@ EfiStatus free_pages(EfiPhysicalAddr memory, size_t pages) {
 }
 
 } // namespace
+
+UEFI_DEFAULT_PROTOCOL(EFI_LOADED_IMAGE_PROTOCOL_GUID, .open = open_loaded_image,
+                      .close = uefi_close_nothing);
+// No device paths are handed out, but an application may close one.
+UEFI_DEFAULT_PROTOCOL(EFI_DEVICE_PATH_PROTOCOL_GUID,
+                      .close = uefi_close_nothing);
 
 void setup_boot_service_table(EfiBootService *service) {
   service->handle_protocol = handle_protocol;

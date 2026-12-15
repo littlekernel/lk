@@ -35,6 +35,7 @@ MODULE_SRCS += \
 	$(LOCAL_DIR)/relocation.cpp \
 	$(LOCAL_DIR)/text_protocol.cpp \
 	$(LOCAL_DIR)/boot_service_provider.cpp \
+	$(LOCAL_DIR)/protocol_table.cpp \
 	$(LOCAL_DIR)/memory_protocols.cpp \
 	$(LOCAL_DIR)/blockio_protocols.cpp \
 	$(LOCAL_DIR)/blockio2_protocols.cpp \
