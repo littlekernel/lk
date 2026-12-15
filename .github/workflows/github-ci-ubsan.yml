@@ -53,10 +53,14 @@ jobs:
     - name: checkout
       uses: actions/checkout@v6
 
+    # qemu-system-misc has the riscv and m68k emulators
     - name: install qemu
       uses: ./.github/actions/apt-install
       with:
-        packages: qemu-system-arm qemu-system-misc qemu-system-x86
+        packages: >-
+          ${{ startsWith(matrix.arch, 'arm') && 'qemu-system-arm' ||
+          startsWith(matrix.arch, 'x86') && 'qemu-system-x86' ||
+          'qemu-system-misc' }}
 
     # compute the toolchain prefix this project will need
     - name: compute toolchain
