@@ -33,6 +33,7 @@
 #include "io_stack.h"
 #include "io_buffer.h"
 #include "memory_protocols.h"
+#include "protocol_table_priv.h"
 #include "switch_stack.h"
 #include "thread_utils.h"
 #include "uefi_platform.h"
@@ -188,3 +189,6 @@ __WEAK EfiStatus open_async_block_device(EfiHandle handle, const void** intf) {
 
   return EFI_STATUS_SUCCESS;
 }
+
+UEFI_DEFAULT_PROTOCOL(EFI_BLOCK_IO2_PROTOCOL_GUID,
+                      .open = open_async_block_device);

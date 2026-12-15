@@ -29,6 +29,7 @@
 #include "defer.h"
 #include "io_stack.h"
 #include "io_buffer.h"
+#include "protocol_table_priv.h"
 #include "switch_stack.h"
 #include "uefi_platform.h"
 
@@ -254,3 +255,18 @@ EfiStatus list_block_devices(size_t *num_handles, EfiHandle *buf) {
   *num_handles = i;
   return EFI_STATUS_SUCCESS;
 }
+
+namespace {
+
+EfiStatus close_block_device(EfiHandle handle) {
+  // Balance the bio reference taken by open_block_device(); teardown still
+  // reclaims any opens the app never closed.
+  close_tracked_bdev(reinterpret_cast<const char *>(handle));
+  return EFI_STATUS_SUCCESS;
+}
+
+}  // namespace
+
+UEFI_DEFAULT_PROTOCOL(EFI_BLOCK_IO_PROTOCOL_GUID, .open = open_block_device,
+                      .close = close_block_device,
+                      .list_handles = list_block_devices);

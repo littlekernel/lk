@@ -26,15 +26,18 @@
 #include <platform.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <uefi/protocols/dt_fixup_protocol.h>
 #include <uefi/protocols/erase_block_protocol.h>
 #include <uefi/protocols/gbl_efi_os_configuration_protocol.h>
 #include <uefi/protocols/gbl_efi_avb_protocol.h>
 #include <uefi/protocols/gbl_efi_boot_control_protocol.h>
 #include <uefi/protocols/random_number_generator_protocol.h>
+#include <uefi/protocols/timestamp.h>
 #include <uefi/types.h>
 
 #include "blockio_protocols.h"
 #include "defer.h"
+#include "protocol_table_priv.h"
 
 #define LOCAL_TRACE 0
 
@@ -492,3 +495,71 @@ __WEAK EfiRngProtocol* open_efi_rng_protocol() {
   };
   return &protocol;
 }
+
+namespace {
+
+// These three protocols get a new interface, made of the weak functions above,
+// every time they are opened.
+
+EfiStatus allocate_dt_fixup(const void** intf) {
+  if (intf != nullptr) {
+    EfiDtFixupProtocol* fixup = nullptr;
+    allocate_pool(EFI_MEMORY_TYPE_BOOT_SERVICES_DATA, sizeof(EfiDtFixupProtocol),
+                  reinterpret_cast<void**>(&fixup));
+    if (fixup == nullptr) {
+      return EFI_STATUS_OUT_OF_RESOURCES;
+    }
+    fixup->revision = EFI_DT_FIXUP_PROTOCOL_REVISION;
+    fixup->fixup = efi_dt_fixup;
+    *intf = reinterpret_cast<void*>(fixup);
+  }
+  return EFI_STATUS_SUCCESS;
+}
+
+EfiStatus allocate_os_configuration(const void** intf) {
+  GblEfiOsConfigurationProtocol* config = nullptr;
+  allocate_pool(EFI_MEMORY_TYPE_BOOT_SERVICES_DATA, sizeof(*config),
+                reinterpret_cast<void**>(&config));
+  if (config == nullptr) {
+    return EFI_STATUS_OUT_OF_RESOURCES;
+  }
+  config->revision = GBL_EFI_OS_CONFIGURATION_PROTOCOL_REVISION;
+  config->fixup_bootconfig = fixup_bootconfig;
+  config->select_device_trees = select_device_trees;
+  config->select_fit_configuration = select_fit_configuration;
+  config->fixup_kernel_commandline = fixup_kernel_commandline;
+  *intf = reinterpret_cast<void*>(config);
+  return EFI_STATUS_SUCCESS;
+}
+
+EfiStatus allocate_timestamp(const void** intf) {
+  EfiTimestampProtocol* ts = reinterpret_cast<EfiTimestampProtocol*>(
+      uefi_malloc(sizeof(EfiTimestampProtocol)));
+  if (ts == nullptr) {
+    return EFI_STATUS_OUT_OF_RESOURCES;
+  }
+  ts->get_timestamp = get_timestamp;
+  ts->get_properties = get_timestamp_properties;
+  *intf = reinterpret_cast<void*>(ts);
+  return EFI_STATUS_SUCCESS;
+}
+
+}  // namespace
+
+UEFI_DEFAULT_PROTOCOL(EFI_DT_FIXUP_PROTOCOL_GUID,
+                      .get_instance = allocate_dt_fixup,
+                      .close = uefi_close_nothing);
+UEFI_DEFAULT_PROTOCOL(GBL_EFI_OS_CONFIGURATION_PROTOCOL_GUID,
+                      .get_instance = allocate_os_configuration);
+UEFI_DEFAULT_PROTOCOL(EFI_TIMESTAMP_PROTOCOL_GUID,
+                      .get_instance = allocate_timestamp);
+UEFI_DEFAULT_PROTOCOL(EFI_ERASE_BLOCK_PROTOCOL_GUID,
+                      .open = open_efi_erase_block_protocol);
+UEFI_DEFAULT_PROTOCOL(
+    GBL_EFI_AVB_PROTOCOL_GUID,
+    .get_instance = uefi_instance_from<open_gbl_efi_avb_protocol>);
+UEFI_DEFAULT_PROTOCOL(
+    GBL_EFI_BOOT_CONTROL_PROTOCOL_GUID,
+    .get_instance = uefi_instance_from<open_gbl_efi_boot_control_protocol>);
+UEFI_DEFAULT_PROTOCOL(EFI_RNG_PROTOCOL_GUID,
+                      .get_instance = uefi_instance_from<open_efi_rng_protocol>);

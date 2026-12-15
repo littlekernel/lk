@@ -32,6 +32,7 @@
 #include <uefi/types.h>
 
 #include "image_permissions.h"
+#include "protocol_table_priv.h"
 #include "uefi_platform.h"
 
 #define LOCAL_TRACE 0
@@ -372,3 +373,7 @@ __WEAK GblEfiBootMemoryProtocol* open_boot_memory_protocol() {
   };
   return &protocol;
 }
+
+UEFI_DEFAULT_PROTOCOL(
+    GBL_EFI_BOOT_MEMORY_PROTOCOL_GUID,
+    .get_instance = uefi_instance_from<open_boot_memory_protocol>);
