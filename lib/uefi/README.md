@@ -66,6 +66,14 @@ zero-address, zero-length placeholder sections. Image allocation is still rounde
 to native pages; all nonempty sections remain bounded by SizeOfImage and must not
 overlap headers or previous sections.
 
+## Protocol tests
+
+The `uefi_protocol_tests` case is part of `ut all`. It asks for each protocol
+lib/uefi provides the way an application does, through `LocateProtocol()`,
+`LocateHandle()`, `OpenProtocol()` and `CloseProtocol()`, and checks the
+interface or the status that comes back. Block devices are represented by a
+private BIO device, so the result does not depend on the machine's disks.
+
 ## Block I/O buffer regression tests
 
 The `uefi_io_buffer_tests` case is part of `ut all`. It covers page offsets,
