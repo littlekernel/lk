@@ -50,6 +50,8 @@ enum class UefiProtocolLayer : uint8_t { kDefault, kPlatform };
 struct UefiProtocolRow {
   const EfiGuid *guid;
   const char *name;  // the GUID's constant, which is what the logs print
+  const char *file;  // where the row is written
+  uint32_t line;
   UefiProtocolLayer layer;
   UefiProtocolOps ops;
 };
@@ -67,7 +69,8 @@ struct UefiProtocolRow {
   struct uefi_protocol_must_be_registered_at_global_scope<0>;  \
   extern const UefiProtocolRow symbol_;                        \
   constexpr UefiProtocolRow symbol_ __ALIGNED(sizeof(void *))  \
-      __SECTION("uefi_protocols") = {&guid_, #guid_, layer_, {__VA_ARGS__}}
+      __SECTION("uefi_protocols") = {                          \
+          &guid_, #guid_, __FILE__, __LINE__, layer_, {__VA_ARGS__}}
 
 // Specializing this in UEFI_PROTOCOL_ROW_() is an error anywhere but at global
 // scope. Inside a namespace the row's name would not be global, and two rows

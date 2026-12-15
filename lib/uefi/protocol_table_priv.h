@@ -40,3 +40,6 @@ inline EfiStatus uefi_close_nothing(EfiHandle handle) {
 // The row in effect for `guid`. A GUID without a row gets one that has no name
 // and provides nothing, so callers need not check for it.
 const UefiProtocolRow &uefi_protocol_row(const EfiGuid *guid);
+
+// Prints every row of the table: the uefi_list_protocols command.
+void uefi_list_protocols();
