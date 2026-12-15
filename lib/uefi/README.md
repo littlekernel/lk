@@ -70,7 +70,7 @@ overlap headers or previous sections.
 
 Each protocol an application can ask the boot services for is a row of one
 table, which `LocateProtocol()`, `LocateHandle()`, `OpenProtocol()` and
-`CloseProtocol()` search by GUID. A row is written with
+`CloseProtocol()` search by GUID. lib/uefi's rows are written with
 `UEFI_DEFAULT_PROTOCOL()` in the file that implements the protocol:
 
 ```cpp
@@ -81,19 +81,53 @@ UEFI_DEFAULT_PROTOCOL(EFI_BLOCK_IO_PROTOCOL_GUID, .open = open_block_device,
 
 The linker gathers the rows into the `uefi_protocols` section, so nothing
 registers them at run time, and a second row for the same GUID constant does
-not link. `protocol_table_priv.h` describes what a row can set. A row that sets
-neither `get_instance` nor `open` provides nothing: `protocol_table.cpp` has
-such rows for the protocols applications ask for that lib/uefi lacks, which
+not link. `<uefi/protocol_table.h>` describes what a row can set. A row that
+sets neither `get_instance` nor `open` provides nothing: `protocol_table.cpp`
+has such rows for the protocols applications ask for that lib/uefi lacks, which
 gives their GUIDs a name in the logs.
 
-A platform changes what a protocol does by overriding the weak functions behind
-its row. Most of them are declared in `uefi_platform.h`.
+### Providing a protocol from a platform
+
+A platform adds a protocol, or replaces lib/uefi's implementation of one, with
+a row of its own. It goes in any module of the build that has
+`MODULE_DEPS += lib/uefi`:
+
+```cpp
+#include <uefi/protocol_table.h>
+#include <uefi/protocols/random_number_generator_protocol.h>
+
+static EfiStatus get_rng(const void **intf) {
+  *intf = &platform_rng;
+  return EFI_STATUS_SUCCESS;
+}
+
+UEFI_PROTOCOL(EFI_RNG_PROTOCOL_GUID, .get_instance = get_rng);
+```
+
+- The platform's row is the one the boot services use, whatever the link
+  order. lib/uefi's row for the protocol stays in the image and is not called.
+- A row with nothing after the GUID, `UEFI_PROTOCOL(GBL_EFI_AVB_PROTOCOL_GUID);`,
+  withholds lib/uefi's protocol.
+- The GUID has to be a named constant: the one in the protocol's header under
+  `uefi/protocols/`, one from `<uefi/guids.h>`, or the platform's own for a
+  protocol lib/uefi has never heard of.
+- The row has to be at global scope. Inside a namespace it does not compile.
+- `EfiStatus` and the other EFI enums are integers with unscoped constants in
+  every module, `EFI_STATUS_SUCCESS` and not `EfiStatus::EFI_STATUS_SUCCESS`:
+  `lib/uefi/rules.mk` defines `GBL_EFI_DISABLE_CPP_ENUMS` for the whole build.
+
+Overriding the weak functions of `uefi_platform.h` still works. lib/uefi's rows
+call them, so a platform that overrides `open_efi_rng_protocol()` keeps its
+protocol, until it has a row for the protocol, which then wins.
+
+### Protocol tests
 
 The `uefi_protocol_tests` case is part of `ut all`. It asks for each protocol
 lib/uefi provides the way an application does, through `LocateProtocol()`,
 `LocateHandle()`, `OpenProtocol()` and `CloseProtocol()`, and checks the
 interface or the status that comes back. Block devices are represented by a
-private BIO device, so the result does not depend on the machine's disks.
+private BIO device, so the result does not depend on the machine's disks. Rows
+of its own check that a platform row replaces or withholds lib/uefi's.
 
 ## Block I/O buffer regression tests
 

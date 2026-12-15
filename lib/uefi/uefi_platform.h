@@ -31,6 +31,9 @@
 // Functions which should be implemented by individual platforms.
 // The UEFI library provides a default no-op implementation that
 // is weakly linked.
+//
+// To provide a protocol as a whole, including one that has no function here,
+// see UEFI_PROTOCOL() in <uefi/protocol_table.h>.
 
 EfiStatus efi_dt_fixup(struct EfiDtFixupProtocol* self, void* fdt,
                        size_t* buffer_size);

@@ -31,11 +31,16 @@ const UefiProtocolRow &uefi_protocol_row(const EfiGuid *guid) {
   if (guid == nullptr) {
     return kNoRow;
   }
+  const UefiProtocolRow *in_effect = &kNoRow;
   for (const UefiProtocolRow *row = __start_uefi_protocols;
        row != __stop_uefi_protocols; row++) {
-    if (memcmp(row->guid, guid, sizeof(*guid)) == 0) {
+    if (memcmp(row->guid, guid, sizeof(*guid)) != 0) {
+      continue;
+    }
+    if (row->layer == UefiProtocolLayer::kPlatform) {
       return *row;
     }
+    in_effect = row;
   }
-  return kNoRow;
+  return *in_effect;
 }

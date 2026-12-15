@@ -502,17 +502,15 @@ namespace {
 // every time they are opened.
 
 EfiStatus allocate_dt_fixup(const void** intf) {
-  if (intf != nullptr) {
-    EfiDtFixupProtocol* fixup = nullptr;
-    allocate_pool(EFI_MEMORY_TYPE_BOOT_SERVICES_DATA, sizeof(EfiDtFixupProtocol),
-                  reinterpret_cast<void**>(&fixup));
-    if (fixup == nullptr) {
-      return EFI_STATUS_OUT_OF_RESOURCES;
-    }
-    fixup->revision = EFI_DT_FIXUP_PROTOCOL_REVISION;
-    fixup->fixup = efi_dt_fixup;
-    *intf = reinterpret_cast<void*>(fixup);
+  EfiDtFixupProtocol* fixup = nullptr;
+  allocate_pool(EFI_MEMORY_TYPE_BOOT_SERVICES_DATA, sizeof(EfiDtFixupProtocol),
+                reinterpret_cast<void**>(&fixup));
+  if (fixup == nullptr) {
+    return EFI_STATUS_OUT_OF_RESOURCES;
   }
+  fixup->revision = EFI_DT_FIXUP_PROTOCOL_REVISION;
+  fixup->fixup = efi_dt_fixup;
+  *intf = reinterpret_cast<void*>(fixup);
   return EFI_STATUS_SUCCESS;
 }
 
