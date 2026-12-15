@@ -6,7 +6,13 @@ MODULE_OPTIONS += test
 
 MODULE_DEFINES := \
 	MSPACES=1 \
-	GBL_EFI_DISABLE_CPP_ENUMS=1 \
+
+# uefi/types.h defines EfiStatus and the other EFI enums as scoped enums, or as
+# integers with unscoped constants when this is defined. Every module has to
+# see the same one: the functions of uefi_platform.h are called across modules,
+# and allocate_pool() has an EFI enum in its mangled name. So the choice is made
+# here for the whole build.
+GLOBAL_DEFINES += GBL_EFI_DISABLE_CPP_ENUMS=1
 
 MODULE_INCLUDES += \
 	$(LKROOT)/lib/watchdog/include \
