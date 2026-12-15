@@ -19,6 +19,7 @@
 
 #include <libfdt.h>
 #include <string.h>
+#include <uefi/guids.h>
 #include <uefi/system_table.h>
 
 #include "debug_support.h"

@@ -29,6 +29,7 @@
 #include <string.h>
 #include <sys/types.h>
 #include <uefi/boot_service.h>
+#include <uefi/guids.h>
 #include <uefi/protocols/simple_text_output_protocol.h>
 #include <uefi/runtime_service.h>
 #include <uefi/system_table.h>

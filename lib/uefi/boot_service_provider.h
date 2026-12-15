@@ -22,24 +22,6 @@
 
 void setup_boot_service_table(EfiBootService *service);
 
-static constexpr auto LINUX_EFI_LOADED_IMAGE_FIXED_GUID =
-    EfiGuid{0xf5a37b6d,
-            0x3344,
-            0x42a5,
-            {0xb6, 0xbb, 0x97, 0x86, 0x48, 0xc1, 0x89, 0x0a}};
-
-static constexpr auto EFI_TCG2_PROTOCOL_GUID =
-    EfiGuid{0x607f766c,
-            0x7455,
-            0x42be,
-            {0x93, 0x0b, 0xe4, 0xd7, 0x6d, 0xb2, 0x72, 0x0f}};
-
-static constexpr auto EFI_LOAD_FILE2_PROTOCOL_GUID =
-    EfiGuid{0x4006c0c1,
-            0xfcb3,
-            0x403e,
-            {0x99, 0x6d, 0x4a, 0x6c, 0x87, 0x24, 0xe0, 0x6d}};
-
 // This function would be called from GBL before jumping into android kernel
 // LK provides a default no-op implementation that is weakly linked,
 // different platforms can override with their own implementation.

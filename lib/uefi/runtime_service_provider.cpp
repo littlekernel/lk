@@ -21,6 +21,7 @@
 #include <platform.h>
 #include <stdio.h>
 #include <string.h>
+#include <uefi/guids.h>
 #include <uefi/types.h>
 
 #include "variable_mem.h"

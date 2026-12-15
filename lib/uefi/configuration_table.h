@@ -26,17 +26,6 @@ struct linux_efi_random_seed {
   uint8_t bits[];
 };
 
-static constexpr auto LINUX_EFI_RANDOM_SEED_TABLE_GUID =
-    EfiGuid{0x1ce1e5bc,
-            0x7ceb,
-            0x42f2,
-            {0x81, 0xe5, 0x8a, 0xad, 0xf1, 0x80, 0xf5, 0x7b}};
-static constexpr auto DEVICE_TREE_GUID =
-    EfiGuid{0xb1b621d5,
-            0xf19c,
-            0x41a5,
-            {0x83, 0x0b, 0xd9, 0x15, 0x2c, 0x69, 0xaa, 0xe0}};
-
 void setup_configuration_table(EfiSystemTable *system_table, EfiConfigurationTable *configuration_table);
 
 #endif
