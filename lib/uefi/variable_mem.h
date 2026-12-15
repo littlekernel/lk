@@ -20,12 +20,6 @@
 
 #include <uefi/types.h>
 
-static constexpr auto EFI_GLOBAL_VARIABLE_GUID =
-    EfiGuid{0x8be4df61,
-            0x93ca,
-            0x11d2,
-            {0xaa, 0x0d, 0x00, 0xe0, 0x98, 0x03, 0x2b, 0x8c}};
-
 static constexpr uint32_t EFI_VARIABLE_NON_VOLATILE = 0x01;
 static constexpr uint32_t EFI_VARIABLE_BOOTSERVICE_ACCESS = 0x02;
 static constexpr uint32_t EFI_VARIABLE_RUNTIME_ACCESS = 0x04;

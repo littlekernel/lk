@@ -23,12 +23,6 @@
 #include <uefi/system_table.h>
 #include <uefi/types.h>
 
-static constexpr auto EFI_DEBUG_IMAGE_INFO_TABLE_GUID =
-    EfiGuid{0x49152e77,
-            0x1ada,
-            0x4764,
-            {0xb7, 0xa2, 0x7a, 0xfe, 0xfe, 0xd9, 0x5e, 0x8b}};
-
 static constexpr size_t EFI_DEBUG_IMAGE_INFO_UPDATE_IN_PROGRESS = 0x01;
 static constexpr size_t EFI_DEBUG_IMAGE_INFO_TABLE_MODIFIED = 0x02;
 

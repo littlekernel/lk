@@ -28,6 +28,7 @@
 #include <platform.h>
 #include <sys/types.h>
 #include <uefi/boot_service.h>
+#include <uefi/guids.h>
 #include <uefi/protocols/block_io2_protocol.h>
 #include <uefi/protocols/block_io_protocol.h>
 #include <uefi/protocols/device_path_protocol.h>
