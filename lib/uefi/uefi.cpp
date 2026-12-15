@@ -43,6 +43,7 @@
 #include "image_permissions.h"
 #include "memory_protocols.h"
 #include "pe.h"
+#include "protocol_table_priv.h"
 #include "relocation.h"
 #include "runtime_service_provider.h"
 #include "switch_stack.h"
@@ -411,10 +412,18 @@ int cmd_uefi_list_variable(int argc, const console_cmd_args *argv) {
   return 0;
 }
 
+int cmd_uefi_list_protocols(int argc, const console_cmd_args *argv) {
+  uefi_list_protocols();
+  return 0;
+}
+
 STATIC_COMMAND_START
 STATIC_COMMAND("uefi_load", "load UEFI application and run it", &cmd_uefi_load)
 STATIC_COMMAND("uefi_set_var", "set UEFI variable", &cmd_uefi_set_variable)
 STATIC_COMMAND("uefi_list_var", "list UEFI variable", &cmd_uefi_list_variable)
+STATIC_COMMAND("uefi_list_protocols",
+               "list UEFI protocols and where they are implemented",
+               &cmd_uefi_list_protocols)
 STATIC_COMMAND_END(uefi);
 
 } // namespace

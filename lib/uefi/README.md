@@ -120,6 +120,34 @@ Overriding the weak functions of `uefi_platform.h` still works. lib/uefi's rows
 call them, so a platform that overrides `open_efi_rng_protocol()` keeps its
 protocol, until it has a row for the protocol, which then wins.
 
+### Finding the code behind a GUID
+
+`uefi_list_protocols` prints every row in the image: the GUID, its constant,
+the layer, and the file and line where the row is written.
+
+```
+] uefi_list_protocols
+964e5b21-6459-11d2-8e39-00a0c969723b EFI_BLOCK_IO_PROTOCOL_GUID default lib/uefi/blockio_protocols.cpp:272
+607f766c-7455-42be-930b-e4d76db2720f EFI_TCG2_PROTOCOL_GUID default lib/uefi/protocol_table.cpp:22 (not provided)
+3152bca5-eade-433d-862e-c01cdc291f44 EFI_RNG_PROTOCOL_GUID default lib/uefi/uefi_platform.cpp:563 (replaced)
+3152bca5-eade-433d-862e-c01cdc291f44 EFI_RNG_PROTOCOL_GUID platform platform/foo/rng.cpp:31
+```
+
+`(replaced)` marks a row of lib/uefi that a platform row took the place of, and
+`(not provided)` a row that sets neither `get_instance` nor `open`.
+
+The same can be read off a build without booting it:
+
+- lib/uefi's messages name a protocol by the constant of its GUID, and
+  `grep -rn 'PROTOCOL(EFI_RNG_PROTOCOL_GUID'` finds the rows written for it.
+- `lk.elf.sym` has a symbol for each row in the image:
+  `uefi_default_protocol_<constant>` for lib/uefi's and
+  `uefi_protocol_<constant>` for the platform's.
+- A row of lib/uefi may call a weak function that the platform overrides.
+  `lk.elf.sym` flags such a function `w` while lib/uefi's definition is in use
+  and `g` once a platform's has replaced it, and `lk.elf.map` lists it under
+  the module that defines it.
+
 ### Protocol tests
 
 The `uefi_protocol_tests` case is part of `ut all`. It asks for each protocol

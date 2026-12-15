@@ -3,6 +3,7 @@
 #include "protocol_table_priv.h"
 
 #include <lk/compiler.h>
+#include <stdio.h>
 #include <string.h>
 #include <uefi/guids.h>
 #include <uefi/protocols/gbl_efi_avf_protocol.h>
@@ -43,4 +44,38 @@ const UefiProtocolRow &uefi_protocol_row(const EfiGuid *guid) {
     in_effect = row;
   }
   return *in_effect;
+}
+
+namespace {
+
+// What uefi_list_protocols says about a row besides where it is.
+const char *row_note(const UefiProtocolRow &row) {
+  if (&uefi_protocol_row(row.guid) != &row) {
+    return " (replaced)";
+  }
+  if (row.ops.get_instance == nullptr && row.ops.open == nullptr) {
+    return " (not provided)";
+  }
+  return "";
+}
+
+const char *layer_name(UefiProtocolLayer layer) {
+  if (layer == UefiProtocolLayer::kPlatform) {
+    return "platform";
+  }
+  return "default";
+}
+
+}  // namespace
+
+void uefi_list_protocols() {
+  for (const UefiProtocolRow *row = __start_uefi_protocols;
+       row != __stop_uefi_protocols; row++) {
+    const EfiGuid &guid = *row->guid;
+    printf("%08x-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x %s %s %s:%u%s\n",
+           guid.data1, guid.data2, guid.data3, guid.data4[0], guid.data4[1],
+           guid.data4[2], guid.data4[3], guid.data4[4], guid.data4[5],
+           guid.data4[6], guid.data4[7], row->name, layer_name(row->layer),
+           row->file, row->line, row_note(*row));
+  }
 }
