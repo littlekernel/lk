@@ -1,0 +1,98 @@
+# Installs apt packages, from the Actions cache whenever it has them.
+#
+# apt-get on its own refreshes the package index and downloads the packages in
+# every job. That takes as long as installing them does, and it fails or stalls
+# the job when a package source is down or slow.
+#
+# So the .deb files of a request are cached. The cache key holds the request and
+# a hash of the packages the runner has installed, which makes a cache good for
+# exactly the system it was put together on: a new runner image, or a package
+# installed earlier in the job, asks for another one. A job that finds its cache
+# installs the files with dpkg and never talks to a package source. A job that
+# does not runs apt-get to download them, and saves them for the others once
+# they have installed.
+name: apt install
+description: Install apt packages, from the Actions cache whenever it has them
+
+inputs:
+  packages:
+    description: The packages to install, separated by spaces
+    required: true
+  recommends:
+    description: Also install the packages those recommend, as apt-get does by default
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: see what is missing
+      id: plan
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+        RECOMMENDS: ${{ inputs.recommends }}
+      run: |
+        missing=
+        for package in $PACKAGES; do
+          status=$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null || true)
+          if [ "$status" != installed ]; then
+            missing="$missing $package"
+          fi
+        done
+        if [ -z "$missing" ]; then
+          echo "Already installed: $PACKAGES"
+          exit 0
+        fi
+        echo "Not installed:$missing"
+        installed=$(dpkg-query -W -f='${Package} ${Version} ${Architecture}\n' |
+                    sha256sum | cut -c1-16)
+        key="apt-$installed-recommends-$RECOMMENDS-$(echo $PACKAGES | tr ' ' '+')"
+        echo "key=$key" >> "$GITHUB_OUTPUT"
+        echo "dir=$RUNNER_TEMP/$key" >> "$GITHUB_OUTPUT"
+
+    - name: look in the cache
+      id: cache
+      if: steps.plan.outputs.key != ''
+      uses: actions/cache/restore@v5
+      with:
+        path: ${{ steps.plan.outputs.dir }}
+        key: ${{ steps.plan.outputs.key }}
+
+    - name: download
+      if: steps.plan.outputs.key != '' && steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+        RECOMMENDS: ${{ inputs.recommends }}
+        DIR: ${{ steps.plan.outputs.dir }}
+      run: |
+        # The runner image also has Microsoft's package source. Nothing here
+        # comes from it, and apt-get update fails when it cannot be reached.
+        sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
+        sudo apt-get update
+        recommends=--no-install-recommends
+        if [ "$RECOMMENDS" = true ]; then
+          recommends=--install-recommends
+        fi
+        # After the clean, the archive directory holds this download alone.
+        sudo apt-get clean
+        sudo apt-get install -y --download-only $recommends $PACKAGES
+        mkdir -p "$DIR"
+        cp /var/cache/apt/archives/*.deb "$DIR"
+
+    # Both a download and a cache go through here, so a set of files that made
+    # it into the cache is one that this command installed on the same system.
+    - name: install
+      if: steps.plan.outputs.key != ''
+      shell: bash
+      env:
+        DIR: ${{ steps.plan.outputs.dir }}
+      run: |
+        sudo env DEBIAN_FRONTEND=noninteractive dpkg -i "$DIR"/*.deb
+
+    - name: save to the cache
+      if: steps.plan.outputs.key != '' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v5
+      with:
+        path: ${{ steps.plan.outputs.dir }}
+        key: ${{ steps.plan.outputs.key }}

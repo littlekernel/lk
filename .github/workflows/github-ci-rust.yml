@@ -57,11 +57,15 @@ jobs:
       uses: actions/checkout@v6
 
     # Install LLVM and set up the required environment variables
+    - name: install clang
+      uses: ./.github/actions/apt-install
+      with:
+        packages: clang-${{ matrix.toolchain-ver }} lld-${{ matrix.toolchain-ver }}
+        recommends: true
+
     - name: compute toolchain
       shell: bash
       run: |
-        env -i DEBIAN_FRONTEND=noninteractive sudo apt-get update
-        sudo apt-get install -y clang-${{ matrix.toolchain-ver }} lld-${{ matrix.toolchain-ver }}
         GCC_TOOLCHAIN_PREFIX=$(make list-toolchain | grep TOOLCHAIN_PREFIX | tail -1 | cut -d ' ' -f 3)
         # Map the GCC toolchain prefix to a clang --target argument:
         CLANG_TRIPLE=$(echo "${GCC_TOOLCHAIN_PREFIX}" | sed 's/-elf-/-unknown-elf/g')
@@ -85,9 +89,9 @@ jobs:
         make -j $(nproc) USE_RUST=1
     - name: qemu
       if: ${{ matrix.project == 'qemu-virt-arm64-test' }}
-      shell: bash
-      run: |
-        env -i DEBIAN_FRONTEND=noninteractive sudo apt-get install -y --no-install-recommends qemu-system-arm expect
+      uses: ./.github/actions/apt-install
+      with:
+        packages: qemu-system-arm expect
     - name: uefi unittest
       if: ${{ matrix.project == 'qemu-virt-arm64-test' }}
       shell: bash
@@ -102,11 +106,15 @@ jobs:
     # Boot the riscv images under qemu and run the unit tests via lk.autorun. The rust
     # init hook prints '*** INIT: lk init' early in boot, so also check for that to make
     # sure the rust code actually made it into the image.
+    - name: riscv qemu
+      if: ${{ startsWith(matrix.project, 'qemu-virt-riscv') && matrix.debug == 2 }}
+      uses: ./.github/actions/apt-install
+      with:
+        packages: qemu-system-misc opensbi
     - name: riscv unittest
       if: ${{ startsWith(matrix.project, 'qemu-virt-riscv') && matrix.debug == 2 }}
       shell: bash
       run: |
-        env -i DEBIAN_FRONTEND=noninteractive sudo apt-get install -y --no-install-recommends qemu-system-misc opensbi
         case "$PROJECT" in
           qemu-virt-riscv32-test) QEMU_ARGS="" ;;
           qemu-virt-riscv64-test) QEMU_ARGS="-6" ;;
