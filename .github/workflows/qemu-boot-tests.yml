@@ -88,16 +88,17 @@ jobs:
         echo "TOOLCHAIN_PREFIX=${TOOLCHAIN_PREFIX}" >> $GITHUB_ENV
         echo "TOOLCHAIN=${TOOLCHAIN_PREFIX}${{ matrix.toolchain-ver }}-$(uname)-$(uname -m)" >> $GITHUB_ENV
 
-    # maintain a directory archives/ in the repo
-    # it will contain tarballs of various toolchains
+    # keep the toolchain tarball in the Actions cache. A tarball is a cache
+    # entry of its own, with this path and key in every workflow, so that
+    # they all share the one copy.
     - name: cache
       uses: actions/cache@v5
       id: cache
       with:
         # A list of files, directories, and wildcard patterns to cache and restore
-        path: archives
+        path: archives/${{ env.TOOLCHAIN }}.tar.xz
         # An explicit key for restoring and saving the cache
-        key: archives-${{ env.TOOLCHAIN }}-${{ env.TOOLCHAIN_ALT }}
+        key: archives-${{ env.TOOLCHAIN }}
 
     # download a toolchain from https://newos.org/toolchains
     # if not already cached
@@ -183,7 +184,7 @@ jobs:
       uses: actions/cache@v5
       id: cache
       with:
-        path: archives
+        path: archives/${{ env.TOOLCHAIN }}.tar.xz
         key: archives-${{ env.TOOLCHAIN }}
 
     - name: fetch/extract toolchain

@@ -94,14 +94,15 @@ jobs:
           echo "TOOLCHAIN_ALT=i386-elf-${TOOLCHAIN_VER}-$(uname)-$(uname -m)" >> $GITHUB_ENV
         fi
 
-    # maintain a directory archives/ in the repo
-    # it will contain tarballs of various toolchains
+    # keep the toolchain tarball in the Actions cache. A tarball is a cache
+    # entry of its own, with this path and key in every workflow, so that
+    # they all share the one copy.
     - name: cache
       uses: actions/cache@v5
       id: cache
       with:
-        path: archives
-        key: archives-${{ env.TOOLCHAIN }}-${{ env.TOOLCHAIN_ALT }}
+        path: archives/${{ env.TOOLCHAIN }}.tar.xz
+        key: archives-${{ env.TOOLCHAIN }}
 
     # download a toolchain from https://newos.org/toolchains
     # if not already cached
@@ -119,6 +120,14 @@ jobs:
         echo "Unpacking $TOOLCHAIN"
         tar xf archives/$TOOLCHAIN.$TOOLCHAIN_SUFFIX || exit 1
         echo "$GITHUB_WORKSPACE/$TOOLCHAIN/bin" >> $GITHUB_PATH
+
+    # the alternate toolchain is cached the same way
+    - name: cache alternate toolchain
+      if: env.TOOLCHAIN_ALT != ''
+      uses: actions/cache@v5
+      with:
+        path: archives/${{ env.TOOLCHAIN_ALT }}.tar.xz
+        key: archives-${{ env.TOOLCHAIN_ALT }}
 
     # if we have an alternate toolchain, download it too
     - name: fetch/extract alternate toolchain
