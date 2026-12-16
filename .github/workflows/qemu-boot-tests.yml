@@ -24,6 +24,9 @@ permissions:
 jobs:
   qemu-boot-test:
     runs-on: ubuntu-24.04
+    # A hang detector, several times what the slowest of these jobs takes.
+    # Without it a job that hangs keeps its runner for six hours.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -131,6 +134,9 @@ jobs:
   # fsck.fat checks the metadata graph, mtools checks the bytes.
   fat-image-test:
     runs-on: ubuntu-24.04
+    # A hang detector, several times what the slowest of these jobs takes.
+    # Without it a job that hangs keeps its runner for six hours.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
