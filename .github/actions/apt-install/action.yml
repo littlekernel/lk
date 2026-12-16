@@ -63,13 +63,35 @@ runs:
         PACKAGES: ${{ inputs.packages }}
         DIR: ${{ steps.plan.outputs.dir }}
       run: |
+        # Now and then a download from a package source slows to a crawl or
+        # stops, and apt-get stays with it for as long as the job runs.
+        # Started again, it is done in seconds. So a command gets a minute,
+        # where it needs seconds, and is then started again: apt-get keeps
+        # the files it has and resumes the one it was at. A download from
+        # the slower mirrors, when the first one is down, gets done that
+        # way too, over as many as three attempts: hence five.
+        retry() {
+          local n
+          for n in 1 2 3 4 5; do
+            if sudo timeout --kill-after=10 60 "$@"; then
+              return
+            fi
+            echo "::warning::'$*' failed or took over a minute (attempt $n of 5)"
+            # The next attempt follows at once. A mirror is a number of
+            # machines behind one address, and a download that crawls is a
+            # connection to a slow one. In tests a connection made at once
+            # went to another machine, one made ten seconds later to the
+            # same one.
+          done
+          return 1
+        }
         # The runner image also has Microsoft's package source. Nothing here
         # comes from it, and apt-get update fails when it cannot be reached.
         sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
-        sudo apt-get update
+        retry apt-get update
         # After the clean, the archive directory holds this download alone.
         sudo apt-get clean
-        sudo apt-get install -y --download-only --no-install-recommends $PACKAGES
+        retry apt-get install -y --download-only --no-install-recommends $PACKAGES
         mkdir -p "$DIR"
         cp /var/cache/apt/archives/*.deb "$DIR"
 
