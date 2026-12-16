@@ -87,11 +87,13 @@ jobs:
     # (querying clang directly, then falling back to a matching cross-GCC
     # if one happens to be on PATH -- neither is present in this image, so
     # the software fallback in lib/libc kicks in for 32-bit targets).
+    # The llvm-* tools are in the llvm-N package.
     - name: install clang
       uses: ./.github/actions/apt-install
       with:
-        packages: clang-${{ matrix.toolchain-ver }} lld-${{ matrix.toolchain-ver }}
-        recommends: true
+        packages: >-
+          clang-${{ matrix.toolchain-ver }} lld-${{ matrix.toolchain-ver }}
+          llvm-${{ matrix.toolchain-ver }}
 
     - name: compute toolchain
       shell: bash
@@ -146,8 +148,9 @@ jobs:
     - name: install clang
       uses: ./.github/actions/apt-install
       with:
-        packages: clang-${{ env.TOOLCHAIN_VER }} lld-${{ env.TOOLCHAIN_VER }}
-        recommends: true
+        packages: >-
+          clang-${{ env.TOOLCHAIN_VER }} lld-${{ env.TOOLCHAIN_VER }}
+          llvm-${{ env.TOOLCHAIN_VER }}
 
     - name: compute toolchain
       shell: bash
