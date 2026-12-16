@@ -88,10 +88,16 @@ runs:
         # The runner image also has Microsoft's package source. Nothing here
         # comes from it, and apt-get update fails when it cannot be reached.
         sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
-        retry apt-get update
+        # When the first mirror on its list does not answer, apt-get update
+        # goes on to the next one and then hangs: what it has put off to
+        # try again after a pause is never fetched. Without the pause it
+        # gets through. The download puts files off the same way, so it
+        # has the option as well. https://bugs.launchpad.net/bugs/2003851
+        retry apt-get -o Acquire::Retries::Delay=false update
         # After the clean, the archive directory holds this download alone.
         sudo apt-get clean
-        retry apt-get install -y --download-only --no-install-recommends $PACKAGES
+        retry apt-get -o Acquire::Retries::Delay=false install -y \
+          --download-only --no-install-recommends $PACKAGES
         mkdir -p "$DIR"
         cp /var/cache/apt/archives/*.deb "$DIR"
 
