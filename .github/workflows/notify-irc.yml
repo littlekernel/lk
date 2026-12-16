@@ -7,6 +7,9 @@ permissions: {}
 jobs:
   test:
     runs-on: ubuntu-latest
+    # The action waits forever once the server has refused it. A
+    # notification that works takes about half a minute.
+    timeout-minutes: 2
     if: github.repository == 'littlekernel/lk'
     steps:
       - name: irc push
