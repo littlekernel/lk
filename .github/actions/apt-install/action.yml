@@ -88,6 +88,17 @@ runs:
       env:
         DIR: ${{ steps.plan.outputs.dir }}
       run: |
+        # On close to half of the runners a file takes milliseconds to arrive
+        # the first time it is read. dpkg reads the list of files of every
+        # installed package, one list after the other, and the ldconfig it
+        # ends with reads a part of every library the same way: about 7
+        # seconds each on such a runner. Reading them many at a time first
+        # takes a second or two, and the two then find them in memory.
+        printf '%s\0' /var/lib/dpkg/info/*.list |
+          xargs -0 -n 32 -P 32 cat > /dev/null 2>&1 &
+        printf '%s\0' /usr/lib/*-linux-gnu/*.so* |
+          xargs -0 -n 16 -P 32 readelf --dynamic > /dev/null 2>&1 || true
+        wait
         sudo env DEBIAN_FRONTEND=noninteractive dpkg -i "$DIR"/*.deb
 
     - name: save to the cache
