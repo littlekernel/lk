@@ -16,11 +16,10 @@ description: Install apt packages, from the Actions cache whenever it has them
 
 inputs:
   packages:
-    description: The packages to install, separated by spaces
+    description: >-
+      The packages to install, separated by spaces. They come with what they
+      depend on, and without what they recommend.
     required: true
-  recommends:
-    description: Also install the packages those recommend, as apt-get does by default
-    default: 'false'
 
 runs:
   using: composite
@@ -30,7 +29,6 @@ runs:
       shell: bash
       env:
         PACKAGES: ${{ inputs.packages }}
-        RECOMMENDS: ${{ inputs.recommends }}
       run: |
         missing=
         for package in $PACKAGES; do
@@ -46,7 +44,7 @@ runs:
         echo "Not installed:$missing"
         installed=$(dpkg-query -W -f='${Package} ${Version} ${Architecture}\n' |
                     sha256sum | cut -c1-16)
-        key="apt-$installed-recommends-$RECOMMENDS-$(echo $PACKAGES | tr ' ' '+')"
+        key="apt-$installed-$(echo $PACKAGES | tr ' ' '+')"
         echo "key=$key" >> "$GITHUB_OUTPUT"
         echo "dir=$RUNNER_TEMP/$key" >> "$GITHUB_OUTPUT"
 
@@ -63,20 +61,15 @@ runs:
       shell: bash
       env:
         PACKAGES: ${{ inputs.packages }}
-        RECOMMENDS: ${{ inputs.recommends }}
         DIR: ${{ steps.plan.outputs.dir }}
       run: |
         # The runner image also has Microsoft's package source. Nothing here
         # comes from it, and apt-get update fails when it cannot be reached.
         sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
         sudo apt-get update
-        recommends=--no-install-recommends
-        if [ "$RECOMMENDS" = true ]; then
-          recommends=--install-recommends
-        fi
         # After the clean, the archive directory holds this download alone.
         sudo apt-get clean
-        sudo apt-get install -y --download-only $recommends $PACKAGES
+        sudo apt-get install -y --download-only --no-install-recommends $PACKAGES
         mkdir -p "$DIR"
         cp /var/cache/apt/archives/*.deb "$DIR"
 

@@ -60,8 +60,9 @@ jobs:
     - name: install clang
       uses: ./.github/actions/apt-install
       with:
-        packages: clang-${{ matrix.toolchain-ver }} lld-${{ matrix.toolchain-ver }}
-        recommends: true
+        packages: >-
+          clang-${{ matrix.toolchain-ver }} lld-${{ matrix.toolchain-ver }}
+          llvm-${{ matrix.toolchain-ver }}
 
     - name: compute toolchain
       shell: bash
