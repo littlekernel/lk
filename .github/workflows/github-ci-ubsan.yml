@@ -27,6 +27,14 @@ on:
 permissions:
   contents: read
 
+# A push to a pull request or to a branch replaces the push before it, so
+# the runs of that one are cancelled. On master every push is tested to the
+# end: there the group is the run itself, and nothing else is in it.
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{ github.ref == 'refs/heads/master' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   ubsan-test:
     runs-on: ubuntu-24.04
