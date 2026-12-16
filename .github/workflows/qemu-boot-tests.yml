@@ -162,12 +162,17 @@ jobs:
     - name: checkout
       uses: actions/checkout@v6
 
-    - name: install qemu and filesystem tools
+    # The emulator is installed by itself, as in the boot tests above, so
+    # that both jobs find it in the same cache.
+    - name: install qemu
       uses: ./.github/actions/apt-install
       with:
-        packages: >-
-          ${{ matrix.arch == 'arm64' && 'qemu-system-arm' || 'qemu-system-misc' }}
-          dosfstools mtools
+        packages: ${{ matrix.arch == 'arm64' && 'qemu-system-arm' || 'qemu-system-misc' }}
+
+    - name: install filesystem tools
+      uses: ./.github/actions/apt-install
+      with:
+        packages: dosfstools mtools
 
     - name: compute toolchain
       shell: bash
