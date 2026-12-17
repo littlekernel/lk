@@ -189,8 +189,10 @@ including lld's default AArch64 UEFI output.
 
 Image mappings use base pages because `arch_mmu_protect()` cannot split block
 mappings. `AllocatePages()` code types remain RWX until an executable-memory
-transition API is available; data, heap and stack allocations remain RW/NX.
-`GetMemoryMap()` still reports arena-wide types, not each allocation's type.
-These permissions apply to UEFI identity mappings, not LK's kernel aliases.
+transition API is available; data and heap allocations remain RW/NX in UEFI
+identity mappings, while the default UEFI stack is allocated from writable,
+non-executable kernel pages. `GetMemoryMap()` still reports arena-wide types,
+not each allocation's type. These permissions apply to UEFI identity mappings,
+not LK's kernel aliases.
 On architectures without NX, LK warns and skips image protection. Run
 `ut uefi_image_permissions` to test the ARM64 path.
