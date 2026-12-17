@@ -21,6 +21,7 @@
 #include <arch/mmu.h>
 #include <kernel/vm.h>
 #include <lib/dlmalloc.h>
+#include <limits.h>
 #include <lk/err.h>
 #include <lk/trace.h>
 #include <stdint.h>
@@ -77,6 +78,22 @@ void restore_aspace() {
   }
 }
 
+// Convert a stack byte size to a positive page count for vmm_alloc_contiguous().
+bool stack_size_to_pages(size_t size, uint *pages_out) {
+  if (size == 0) {
+    return false;
+  }
+  if (size > SIZE_MAX - (PAGE_SIZE - 1)) {
+    return false;
+  }
+  const size_t pages = ROUNDUP(size, PAGE_SIZE) / PAGE_SIZE;
+  if (pages > UINT_MAX) {
+    return false;
+  }
+  *pages_out = static_cast<uint>(pages);
+  return true;
+}
+
 }  // namespace
 
 __WEAK void setup_heap() {
@@ -118,7 +135,7 @@ __WEAK void *alloc_page(size_t size, size_t align_log2) {
     printf("Failed to allocate physical memory size %zu\n", size);
     return nullptr;
   }
-  // General UEFI allocations (including heap and stack) are writable, not executable.
+  // General UEFI allocations (including the heap) are writable, not executable.
   vmm_aspace_lock(aspace);
   status_t ret = arch_mmu_map(&aspace->arch_aspace, pa, pa, size / PAGE_SIZE,
                               ARCH_MMU_FLAG_PERM_READ | ARCH_MMU_FLAG_PERM_WRITE);
@@ -240,11 +257,32 @@ __WEAK EfiStatus free_pages(void *memory, size_t pages) {
 }
 
 __WEAK void *alloc_uefi_stack(size_t size) {
-  return alloc_page(size, 23);
+  uint pages = 0;
+  if (!stack_size_to_pages(size, &pages)) {
+    return nullptr;
+  }
+  void *stack = nullptr;
+  const status_t status = vmm_alloc_contiguous(
+      vmm_get_kernel_aspace(), "uefi_stack",
+      static_cast<size_t>(pages) * PAGE_SIZE, &stack, PAGE_SIZE_SHIFT, 0,
+      ARCH_MMU_FLAG_PERM_READ | ARCH_MMU_FLAG_PERM_WRITE);
+  if (status != NO_ERROR) {
+    printf("Failed to allocate UEFI stack of size %zu: %d\n", size, status);
+    return nullptr;
+  }
+  return stack;
 }
 
 __WEAK void free_uefi_stack(void *stack, size_t size) {
-  free_pages(stack, ROUNDUP(size, PAGE_SIZE) / PAGE_SIZE);
+  (void)size;
+  if (stack == nullptr) {
+    return;
+  }
+  const status_t status = vmm_free_region(
+      vmm_get_kernel_aspace(), reinterpret_cast<vaddr_t>(stack));
+  if (status != NO_ERROR) {
+    printf("Failed to free UEFI stack %p: %d\n", stack, status);
+  }
 }
 
 EfiStatus get_physical_memory_map(size_t *memory_map_size,
