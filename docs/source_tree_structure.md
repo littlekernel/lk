@@ -49,6 +49,7 @@ Libraries, each its own module, pulled in by projects as needed. Some of the lar
 - `uefi/` - UEFI loader for running UEFI applications such as the Android GBL
 - `unittest/` - the unit test framework behind `ut all`
 - `backtrace/`, `symtab/` - frame pointer stack walks and in-kernel symbol lookup
+  ([backtrace.md](backtrace.md))
 
 ### `/dev/`
 Device drivers, by category:
@@ -91,7 +92,8 @@ Code that originates outside LK, laid out to mirror the tree (`external/lib`,
 `external/lib/cksum` is the `lib/cksum` module. Third-party code here keeps its own license.
 
 ### `/rust/`
-Rust crates linked into the kernel when a project is built with `USE_RUST=1`.
+Rust crates linked into the kernel when a project is built with `USE_RUST=1`
+([rust.md](rust.md)).
 
 ### `/scripts/`
 - `do-qemu*` - build a project and launch it under QEMU

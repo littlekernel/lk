@@ -262,6 +262,38 @@ The 9p share must be on a filesystem that supports extended attributes: QEMU's
 `security_model=mapped` keeps each file's mode in a `user.virtfs.*` xattr, so a
 share on NFS fails every create with an I/O error that looks like a driver bug.
 
+The FAT tests come in two tiers: the RAM backed ones format their own volume with
+`fs_format_device()` and run under `run-qemu-boot-tests.py` on every architecture, while
+the image based ones need a disk attached. `scripts/run-fat-tests.py` drives the latter
+end to end: it builds the images, boots QEMU with one attached, and then verifies the
+result from the host with both `fsck.fat` and `mtools` (it needs dosfstools and mtools).
+
+```bash
+# Build images and run the FAT tests on arm64
+./scripts/run-fat-tests.py
+
+# One image type, a different architecture, or the stress suite
+./scripts/run-fat-tests.py --type fat16
+./scripts/run-fat-tests.py --arch x86-64
+./scripts/run-fat-tests.py --stress
+
+# Rebuild the disk images by hand
+./lib/fs/fat/test/mkimage.py --force
+```
+
+It works on a scratch copy of each image and the in-guest tests clean up after
+themselves, so runs are repeatable without rebuilding the images.
+
+ext2 and rofs have runners of the same shape. `scripts/run-ext2-tests.py` covers 1K and
+4K block images. `scripts/run-rofs-tests.py` builds images with `scripts/mkrofs.py` at
+three alignments, then links one into the kernel with `lib/fs/rofs/embed` and checks it
+on the read only memory device that registers:
+
+```bash
+./scripts/run-ext2-tests.py
+./scripts/run-rofs-tests.py --arch riscv64
+```
+
 ## Shell commands
 
 With `lib/fs` and `app/shell` in the build: `mount`, `unmount`, `df`, `ls`, `cd`,

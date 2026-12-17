@@ -6,8 +6,8 @@ documents in the tree.
 
 ## Getting started
 
-- [Getting Started Guide](getting_started.md) - fetching a toolchain, the first build, and
-  setting up an out-of-tree project with its own app
+- [Getting Started Guide](getting_started.md) - fetching a toolchain, the first build, the
+  build output and `BUILDROOT`, and setting up an out-of-tree project with its own app
 - [AGENTS.md](../AGENTS.md) - a dense reference for the build system (projects, targets,
   platforms, modules), build options, test runners and code conventions
 
@@ -23,6 +23,15 @@ documents in the tree.
 - [Filesystem Layer](fs.md) - the mount namespace, the vnode interface, and how to write a
   filesystem
 - [Source Tree Structure](source_tree_structure.md) - what lives where in the repository
+
+## Building and testing
+
+- [Testing](testing.md) - the unit tests, the QEMU boot test runner and its architecture
+  variants, `lk.autorun`, benchmarks and operator tools
+- [Rust Support](rust.md) - `USE_RUST=1`: the projects that accept it, the toolchain and the
+  per-architecture target specs
+- [Symbolic Backtraces](backtrace.md) - `lib/backtrace` and `lib/symtab`, and the three link
+  passes the symbol table needs
 
 ## Booting, networking and debugging
 

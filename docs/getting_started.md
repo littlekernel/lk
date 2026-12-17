@@ -88,6 +88,58 @@ With a gcc cross toolchain, if clangd cannot find the compiler's own headers (su
 `<stdarg.h>`), start it with `--query-driver` naming the compiler, for example
 `--query-driver=/opt/toolchains/*/bin/*-gcc`.
 
+## Build Output
+
+The build output is written to the `build-<project>/` directory, where `<project>` is the
+name of the project being built. It includes object files, libraries, executables and
+generated headers:
+
+- srcfiles.txt - list of source files used in the build
+- include_paths.txt - list of include paths used in the build
+- buildid.h - generated build ID header file
+- config.h - generated config header included by all source files in the system.
+- lk.bin - flattened kernel binary
+- lk.elf - pre-flattened kernel image, ELF format with debugging information
+- lk.elf.lst - disassembly of the kernel image
+- lk.elf.debug.lst - disassembly of the kernel image with debug information
+- lk.elf.map - linker map file
+- lk.elf.size - size information for the kernel image
+- lk.elf.sym - symbol table for the kernel image
+- lk.elf.sym.sorted - symbol table for the kernel image, sorted by address
+- lk.elf.dump - equivalent of objdump -x on the lk.elf file
+- system-onesegment.ld (or the arch's equivalent) - the preprocessed linker script
+- `<module>/module_config.h` - per-module generated header recording its `MODULE_DEPS` and
+  `MODULE_WEAK_DEPS`, which `scripts/check-module-deps.py` reads
+- lk-symtab-pass1.elf / lk-symtab-pass2.elf - intermediate links when `lib/symtab` is in the
+  build (see [backtrace.md](backtrace.md))
+- compile_commands.json - compilation database for clangd/clang-tidy, joined from the
+  `<object>.o.json` entry each compile rule writes beside its object (see Editor Setup above)
+
+Each module is linked into an ELF intermediate file named `<module>.mod.o` via ld -r.
+The module and object file paths follow the same path structure as the source files.
+
+### Moving it with `BUILDROOT`
+
+`BUILDROOT` moves those directories somewhere else, such as a local disk when the tree
+lives on a network share. Set it in the environment and every script follows it:
+`buildall`, `run-qemu-boot-tests.py` (and the FAT/ext2 runners on top of it), the
+`do-qemu*` launchers, the `.exp` test drivers, `check-module-deps.py` and the board
+flashing scripts. The launchers, `.exp` drivers and flashing scripts also honor an exported
+`BUILDDIR_SUFFIX`, the same way make does; `buildall` sets its own per pass, and
+`check-module-deps.py` scans every `build-*` directory under `BUILDROOT`.
+
+```bash
+BUILDROOT=/scratch/lkbuild scripts/buildall -q -e
+BUILDROOT=/scratch/lkbuild ./scripts/run-qemu-boot-tests.py --arch arm64
+BUILDROOT=/scratch/lkbuild scripts/do-qemuarm -6
+```
+
+The scripts read it only from the environment. A `BUILDROOT` passed on the make command
+line, or set with `:=` in `local.mk`, moves make's output but not where the scripts look
+for it. `BUILDROOT ?=` in `local.mk` does nothing, since the top level `makefile` has
+already defaulted it to `.` by then. An empty `BUILDROOT` means `.` in make and the
+scripts alike.
+
 ## Build A Hello App
 
 LK can build modules and projects that live outside its own tree. The outer directory gets
