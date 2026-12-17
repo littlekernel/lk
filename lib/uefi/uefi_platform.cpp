@@ -121,7 +121,25 @@ __WEAK EfiStatus fixup_bootconfig(struct GblEfiOsConfigurationProtocol* self,
       "\nandroidboot.vendor.apex.com.android.hardware.keymint="
       "com.android.hardware.keymint.rust_nonsecure"
       "\nandroidboot.vendor.apex.com.google.emulated.camera.provider.hal="
-      "com.google.emulated.camera.provider.hal";
+      "com.google.emulated.camera.provider.hal"
+      "\nandroidboot.vendor.apex.com.google.cf.light=none"
+      "\nandroidboot.vendor.apex.com.google.cf.oemlock=none"
+      "\nandroidboot.cpuvulkan.version=4202496"
+      "\nandroidboot.hardware.gralloc=minigbm"
+      "\nandroidboot.hardware.hwcomposer=ranchu"
+      "\nandroidboot.hardware.hwcomposer.mode=client"
+      "\nandroidboot.hardware.hwcomposer.display_finder_mode=drm"
+      "\nandroidboot.hardware.hwcomposer.display_framebuffer_format=rgba"
+      "\nandroidboot.hardware.egl=angle"
+      "\nandroidboot.hardware.vulkan=pastel"
+      "\nandroidboot.opengles.version=196609"
+      "\nandroidboot.lcd_density=320"
+      "\nandroidboot.enable_bootanimation=0"
+      "\nandroidboot.setupwizard_mode=DISABLED"
+      "\nandroidboot.serialno=CUTTLEFISHCVD011"
+      "\nandroidboot.enable_confirmationui=0"
+      "\nandroidboot.audio.tinyalsa.ignore_output=true"
+      "\nandroidboot.audio.tinyalsa.simulate_input=true";
   const auto final_len = sizeof(to_add) - 1;
   if (final_len > *fixup_buffer_size) {
     *fixup_buffer_size = final_len;
