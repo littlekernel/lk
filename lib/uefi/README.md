@@ -66,6 +66,55 @@ zero-address, zero-length placeholder sections. Image allocation is still rounde
 to native pages; all nonempty sections remain bounded by SizeOfImage and must not
 overlap headers or previous sections.
 
+## Service tests from an application
+
+`uefi_payload_tests` checks the boot and runtime services from the side their
+users are on. `lib/uefi/test/payload/` is a UEFI application that the test
+loads through the real loader, as the loader tests do with Hello World, and
+that calls what the system table it is handed points to:
+
+| File in `test/payload/` | What it checks |
+| --- | --- |
+| `image.cpp` | relocations, data, BSS and the stack as the loader left them |
+| `system_table.cpp` | the table headers, FDT and debug image info configuration tables |
+| `console.cpp` | `ConOut->OutputString` |
+| `memory.cpp` | pool and page allocation (`LOADER_DATA`), the memory map, `CopyMem`, `SetMem`, `CalculateCrc32` |
+| `events.cpp` | TPL, events (`WaitForEvent`, `NOTIFY_SIGNAL`, timer), timestamp protocol, and `Stall` |
+| `protocols.cpp` | `OpenProtocol`, `CloseProtocol`, `LocateHandle`, `LocateHandleBuffer`, and loaded image |
+| `block_io.cpp` | block I/O, block I/O 2 (`CheckEvent(NULL)` polling, flush), and erase block on a fixture device |
+| `variables.cpp` | `GetVariable` and `SetVariable`, including `GBL_EFI_VENDOR_GUID` variables |
+| `gbl_boot_control.cpp` | `GBL_EFI_BOOT_CONTROL_PROTOCOL`, `GBL_EFI_AVB_PROTOCOL`, and optional GBL protocols |
+| `gbl_boot_memory.cpp` | `GBL_EFI_BOOT_MEMORY_PROTOCOL` boot buffers, alignment, idempotency, and partition buffers |
+| `gbl_os_config.cpp` | `GBL_EFI_OS_CONFIGURATION_PROTOCOL` and `EFI_RNG_PROTOCOL` |
+| `dt_fixup.cpp` | `EFI_DT_FIXUP_PROTOCOL` `/chosen` merge and size checks |
+
+Between them they cover the boot services, runtime services, and protocols that
+GBL exercises across the Android boot flow (except `ExitBootServices()` and
+`ResetSystem()`, which leave a test nowhere to report to). `uefi_protocol_tests`
+covers the protocol table itself and platform overrides.
+
+The payload prints each check that does not hold, with its file and line, and
+returns `EFI_SUCCESS` only if all of them did. The kernel side,
+`test/payload_tests.cpp`, registers a block device and sets a variable for the
+payload to find, runs it twice, and checks what a run leaves behind: the
+variable the payload sets, and unchanged PMM free-page and BIO reference
+counts. Use `ut uefi_payload_tests` in the LK console to run just this test.
+
+Where lib/uefi does not do what the UEFI specification asks for, the payload
+says so with `KNOWN_GAP()` in place of `ASSERT_*()`. These do not fail the
+test. The first of the two runs lists them as `known gap:` lines, and each run
+ends with how many there are. A fix turns its `KNOWN_GAP()` into an
+`ASSERT_*()`.
+
+The payload is PE/COFF, which the kernel's toolchain does not produce, so
+`test/payload/payload.mk` builds it with `clang` and `lld-link` whatever
+compiles the kernel. It takes the two from the first directory that has both:
+the kernel's compiler's in a clang build, the one of the `clang` on the path,
+then the `/usr/lib/llvm-*/bin` directories, newest first.
+`UEFI_PAYLOAD_LLVM_BINDIR` names the directory instead. Where there is none,
+or the variable is set to nothing, the build says that it leaves the payload
+out, and the test with it.
+
 ## Protocols
 
 Each protocol an application can ask the boot services for is a row of one
