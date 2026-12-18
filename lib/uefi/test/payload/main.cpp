@@ -35,6 +35,7 @@ const Test kTests[] = {
     {"variables", test_variables},
     {"gbl_boot_control", test_gbl_boot_control},
     {"gbl_avb", test_gbl_avb},
+    {"gbl_boot_memory", test_gbl_boot_memory},
 };
 
 size_t g_checks;
