@@ -55,6 +55,8 @@ inline void write_be64(uint8_t *to, uint64_t value) {
 
 // One function per group of services. main.cpp lists them.
 void test_image();
+void test_system_table();
+void test_configuration_tables();
 
 // Opens a singleton protocol the way GBL's BootServices::find_first_and_open()
 // does: LocateHandle(ByProtocol) into a small stack buffer, then OpenProtocol
