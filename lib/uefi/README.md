@@ -83,6 +83,7 @@ that calls what the system table it is handed points to:
 | `protocols.cpp` | `OpenProtocol`, `CloseProtocol`, `LocateHandle`, `LocateHandleBuffer`, and loaded image |
 | `block_io.cpp` | block I/O, block I/O 2 (`CheckEvent(NULL)` polling, flush), and erase block on a fixture device |
 | `variables.cpp` | `GetVariable` and `SetVariable`, including `GBL_EFI_VENDOR_GUID` variables |
+| `gbl_boot_control.cpp` | `GBL_EFI_BOOT_CONTROL_PROTOCOL`, `GBL_EFI_AVB_PROTOCOL`, and optional GBL protocols |
 
 The payload prints each check that does not hold, with its file and line, and
 returns `EFI_SUCCESS` only if all of them did. The kernel side,
