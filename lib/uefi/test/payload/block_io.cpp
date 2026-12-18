@@ -1,0 +1,276 @@
+// Copyright (c) 2026 Kelvin Zhang
+// Use of this source code is governed by a MIT-style license in LICENSE.
+#include <uefi/protocols/block_io2_protocol.h>
+#include <uefi/protocols/block_io_protocol.h>
+#include <uefi/protocols/erase_block_protocol.h>
+
+#include "fixture.h"
+#include "payload.h"
+
+namespace {
+
+constexpr size_t kBlock = kFixtureDiskBlockSize;
+constexpr uint64_t kLastBlock = kFixtureDiskBlocks - 1;
+constexpr EfiOpenProtocolAttributes kByHandle =
+    EFI_OPEN_PROTOCOL_ATTRIBUTE_BY_HANDLE_PROTOCOL;
+constexpr EfiOpenProtocolAttributes kGet =
+    EFI_OPEN_PROTOCOL_ATTRIBUTE_GET_PROTOCOL;
+
+// In the image rather than on the stack, which a few blocks would fill. A
+// buffer for a transfer is aligned as the media's io_align asks, which for
+// lib/uefi is to a block.
+alignas(kBlock) uint8_t g_buffer[8 * kBlock];
+
+// Whether `buffer` has what the fixture disk holds from block `lba` on.
+bool holds_disk(const uint8_t *buffer, uint64_t lba, size_t blocks) {
+  constexpr size_t kWordsPerBlock = kBlock / sizeof(uint64_t);
+  for (size_t i = 0; i < blocks * kWordsPerBlock; i++) {
+    uint64_t word;
+    memcpy(&word, buffer + i * sizeof(word), sizeof(word));
+    if (word != fixture_disk_word(lba * kWordsPerBlock + i)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// The handle of the fixture disk and block I/O opened on it, found the way a
+// boot loader finds its disk: by reading what each one holds.
+void find_fixture_disk(EfiHandle *disk_out, EfiBlockIoProtocol **io_out) {
+  const EfiGuid *guid = &EFI_BLOCK_IO_PROTOCOL_GUID;
+  size_t count = 0;
+  EfiHandle *handles = nullptr;
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
+            bs()->locate_handle_buffer(EFI_LOCATE_HANDLE_SEARCH_TYPE_BY_PROTOCOL,
+                                       guid, nullptr, &count, &handles));
+  DEFER { ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->free_pool(handles)); };
+
+  for (size_t i = 0; i < count; i++) {
+    const void *interface = nullptr;
+    if (bs()->open_protocol(handles[i], guid, &interface, g_image, nullptr,
+                            kGet) != EFI_STATUS_SUCCESS) {
+      continue;
+    }
+    auto *opened =
+        static_cast<EfiBlockIoProtocol *>(const_cast<void *>(interface));
+    const EfiBlockIoMedia *media = opened->media;
+    if (media != nullptr && media->block_size == kBlock &&
+        media->last_block == kLastBlock &&
+        opened->read_blocks(opened, media->media_id, 0, kBlock, g_buffer) ==
+            EFI_STATUS_SUCCESS &&
+        holds_disk(g_buffer, 0, 1)) {
+      *disk_out = handles[i];
+      *io_out = opened;
+      return;
+    }
+    bs()->close_protocol(handles[i], guid, g_image, nullptr);
+  }
+}
+
+struct Completion {
+  size_t calls;
+};
+
+void completed(EfiEvent, void *context) {
+  static_cast<Completion *>(context)->calls++;
+}
+
+// Starts a read of `blocks` blocks at `lba` into g_buffer that signals `event`
+// when it is done.
+EfiStatus start_read(EfiBlockIo2Protocol *io, uint32_t media_id, uint64_t lba,
+                     size_t blocks, EfiBlockIo2Token *token) {
+  memset(g_buffer, 0, sizeof(g_buffer));
+  token->transaction_status = EFI_STATUS_NOT_READY;
+  return io->read_blocks_ex(io, media_id, lba, token, blocks * kBlock,
+                            g_buffer);
+}
+
+}  // namespace
+
+void test_block_io() {
+  EfiHandle disk = nullptr;
+  EfiBlockIoProtocol *io = nullptr;
+  find_fixture_disk(&disk, &io);
+  ASSERT_TRUE(disk != nullptr);
+  DEFER {
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              bs()->close_protocol(disk, &EFI_BLOCK_IO_PROTOCOL_GUID, g_image,
+                                   nullptr));
+  };
+
+  const uint32_t media_id = io->media->media_id;
+  KNOWN_GAP(io->media->media_present);
+  // GBL skips handles with logical_partition set and requires power-of-2
+  // io_align (0 or 1 means unaligned).
+  ASSERT_TRUE(!io->media->logical_partition);
+  ASSERT_EQ(0, io->media->io_align & (io->media->io_align - 1));
+
+  // Several blocks at once, the last block, and into the stack.
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
+            io->read_blocks(io, media_id, 5, 8 * kBlock, g_buffer));
+  ASSERT_TRUE(holds_disk(g_buffer, 5, 8));
+
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
+            io->read_blocks(io, media_id, kLastBlock, kBlock, g_buffer));
+  ASSERT_TRUE(holds_disk(g_buffer, kLastBlock, 1));
+
+  alignas(kBlock) uint8_t on_stack[kBlock];
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
+            io->read_blocks(io, media_id, 9, kBlock, on_stack));
+  ASSERT_TRUE(holds_disk(on_stack, 9, 1));
+
+  // A read that runs off the end of the device, or that is not whole blocks,
+  // fails instead of coming back short.
+  ASSERT_TRUE(io->read_blocks(io, media_id, kLastBlock + 1, kBlock, g_buffer) !=
+              EFI_STATUS_SUCCESS);
+  ASSERT_TRUE(io->read_blocks(io, media_id, kLastBlock, 2 * kBlock, g_buffer) !=
+              EFI_STATUS_SUCCESS);
+  ASSERT_TRUE(io->read_blocks(io, media_id, 0, kBlock + 1, g_buffer) !=
+              EFI_STATUS_SUCCESS);
+  const EfiStatus flush_status = io->flush_blocks(io);
+  if (flush_status != EFI_STATUS_UNSUPPORTED) {
+    ASSERT_EQ(EFI_STATUS_SUCCESS, flush_status);
+  }
+
+  // Block I/O 2 starts a read and signals the token's event when it is done.
+  {
+    const EfiGuid *guid2 = &EFI_BLOCK_IO2_PROTOCOL_GUID;
+    const void *interface = nullptr;
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              bs()->open_protocol(disk, guid2, &interface, g_image, nullptr,
+                                  kByHandle));
+    DEFER {
+      KNOWN_GAP_EQ(EFI_STATUS_SUCCESS,
+                   bs()->close_protocol(disk, guid2, g_image, nullptr));
+    };
+    auto *io2 =
+        static_cast<EfiBlockIo2Protocol *>(const_cast<void *>(interface));
+    ASSERT_EQ(kBlock, io2->media->block_size);
+    ASSERT_EQ(kLastBlock, io2->media->last_block);
+
+    {
+      EfiBlockIo2Token token = {};
+      ASSERT_EQ(EFI_STATUS_SUCCESS,
+                bs()->create_event(0, 0, nullptr, nullptr, &token.event));
+      DEFER { ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->close_event(token.event)); };
+      ASSERT_EQ(EFI_STATUS_SUCCESS, start_read(io2, media_id, 17, 4, &token));
+      size_t index = SIZE_MAX;
+      ASSERT_EQ(EFI_STATUS_SUCCESS,
+                bs()->wait_for_event(1, &token.event, &index));
+      ASSERT_EQ(0, index);
+      ASSERT_EQ(EFI_STATUS_SUCCESS, token.transaction_status);
+      ASSERT_TRUE(holds_disk(g_buffer, 17, 4));
+    }
+
+    // GBL's BlockIo2 wait loop polls CheckEvent(nullptr) to pump deferred
+    // NOTIFY_SIGNAL callbacks without busy-spinning on the event handle.
+    {
+      Completion completion = {};
+      EfiBlockIo2Token token = {};
+      ASSERT_EQ(EFI_STATUS_SUCCESS,
+                bs()->create_event(EFI_EVENT_TYPE_NOTIFY_SIGNAL,
+                                   EFI_TPL_CALLBACK, completed, &completion,
+                                   &token.event));
+      DEFER { ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->close_event(token.event)); };
+      ASSERT_EQ(EFI_STATUS_SUCCESS, start_read(io2, media_id, 40, 2, &token));
+      EfiStatus poll_status = EFI_STATUS_INVALID_PARAMETER;
+      for (int i = 0; completion.calls == 0 && i < 10000; i++) {
+        poll_status = bs()->check_event(nullptr);
+        if (poll_status != EFI_STATUS_INVALID_PARAMETER) {
+          break;
+        }
+      }
+      ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER, poll_status);
+      ASSERT_EQ(1, completion.calls);
+      ASSERT_EQ(EFI_STATUS_SUCCESS, token.transaction_status);
+      ASSERT_TRUE(holds_disk(g_buffer, 40, 2));
+    }
+
+    // Empty async read completes immediately; OOB read fails with END_OF_MEDIA.
+    {
+      Completion completion = {};
+      EfiBlockIo2Token token = {};
+      ASSERT_EQ(EFI_STATUS_SUCCESS,
+                bs()->create_event(EFI_EVENT_TYPE_NOTIFY_SIGNAL,
+                                   EFI_TPL_CALLBACK, completed, &completion,
+                                   &token.event));
+      DEFER { ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->close_event(token.event)); };
+      token.transaction_status = EFI_STATUS_NOT_READY;
+      ASSERT_EQ(EFI_STATUS_SUCCESS,
+                io2->read_blocks_ex(io2, media_id, 0, &token, 0, g_buffer));
+      ASSERT_EQ(1, completion.calls);
+      ASSERT_EQ(EFI_STATUS_SUCCESS, token.transaction_status);
+      ASSERT_EQ(EFI_STATUS_END_OF_MEDIA,
+                io2->read_blocks_ex(io2, media_id, kLastBlock + 1, &token,
+                                    kBlock, g_buffer));
+    }
+
+    // FlushBlocksEx() with an event must signal it on completion. lib/uefi
+    // returns EFI_SUCCESS without signalling the token's event, which would
+    // hang GBL's async flush wait loop.
+    {
+      Completion completion = {};
+      EfiBlockIo2Token token = {};
+      ASSERT_EQ(EFI_STATUS_SUCCESS,
+                bs()->create_event(EFI_EVENT_TYPE_NOTIFY_SIGNAL,
+                                   EFI_TPL_CALLBACK, completed, &completion,
+                                   &token.event));
+      DEFER { ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->close_event(token.event)); };
+      token.transaction_status = EFI_STATUS_NOT_READY;
+      ASSERT_EQ(EFI_STATUS_SUCCESS, io2->flush_blocks_ex(io2, &token));
+      // Poll once to flush any deferred callback without tripping
+      // CheckEvent(nullptr)'s exponential sleep backoff while the gap holds.
+      bs()->check_event(nullptr);
+      KNOWN_GAP_EQ(1, completion.calls);
+      KNOWN_GAP_EQ(EFI_STATUS_SUCCESS, token.transaction_status);
+    }
+  }
+
+  // GBL opens EFI_ERASE_BLOCK_PROTOCOL on every block handle, tries
+  // non-blocking erase first, and falls back to blocking erase (event == NULL).
+  const EfiGuid *erase_guid = &EFI_ERASE_BLOCK_PROTOCOL_GUID;
+  const void *interface = nullptr;
+  const EfiStatus erase_open =
+      bs()->open_protocol(disk, erase_guid, &interface, g_image, nullptr,
+                          kByHandle);
+  if (erase_open == EFI_STATUS_UNSUPPORTED) {
+    return;
+  }
+  ASSERT_EQ(EFI_STATUS_SUCCESS, erase_open);
+  DEFER {
+    KNOWN_GAP_EQ(EFI_STATUS_SUCCESS,
+                 bs()->close_protocol(disk, erase_guid, g_image, nullptr));
+  };
+  auto *erase =
+      static_cast<EfiEraseBlockProtocol *>(const_cast<void *>(interface));
+  ASSERT_EQ(EFI_ERASE_BLOCK_PROTOCOL_REVISION, erase->revision);
+  ASSERT_TRUE(erase->erase_length_granularity >= 1);
+  ASSERT_TRUE(erase->erase_blocks != nullptr);
+
+  {
+    EfiEraseBlockToken erase_token = {};
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              bs()->create_event(0, 0, nullptr, nullptr, &erase_token.event));
+    DEFER {
+      ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->close_event(erase_token.event));
+    };
+    erase_token.transaction_status = EFI_STATUS_NOT_READY;
+    if (KNOWN_GAP_EQ(EFI_STATUS_SUCCESS,
+                     erase->erase_blocks(erase, media_id, kFixtureEraseLba,
+                                         &erase_token,
+                                         kFixtureEraseBlocks * kBlock))) {
+      size_t index = SIZE_MAX;
+      ASSERT_EQ(EFI_STATUS_SUCCESS,
+                bs()->wait_for_event(1, &erase_token.event, &index));
+      ASSERT_EQ(EFI_STATUS_SUCCESS, erase_token.transaction_status);
+    }
+  }
+
+  EfiEraseBlockToken erase_token = {};
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
+            erase->erase_blocks(erase, media_id, kFixtureEraseLba, &erase_token,
+                                kFixtureEraseBlocks * kBlock));
+  ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
+            erase->erase_blocks(erase, media_id, kLastBlock + 1, &erase_token,
+                                kBlock));
+}

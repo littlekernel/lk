@@ -65,6 +65,7 @@ void test_memory_services();
 void test_events();
 void test_timing();
 void test_protocols();
+void test_block_io();
 
 // Opens a singleton protocol the way GBL's BootServices::find_first_and_open()
 // does: LocateHandle(ByProtocol) into a small stack buffer, then OpenProtocol
