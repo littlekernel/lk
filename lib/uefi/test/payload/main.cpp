@@ -30,6 +30,7 @@ const Test kTests[] = {
     {"memory_services", test_memory_services},
     {"events", test_events},
     {"timing", test_timing},
+    {"protocols", test_protocols},
 };
 
 size_t g_checks;
