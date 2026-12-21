@@ -32,6 +32,7 @@ const Test kTests[] = {
     {"timing", test_timing},
     {"protocols", test_protocols},
     {"block_io", test_block_io},
+    {"variables", test_variables},
 };
 
 size_t g_checks;

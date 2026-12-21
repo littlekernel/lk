@@ -32,3 +32,12 @@ constexpr uint64_t fixture_disk_word(uint64_t index) {
   return kFixtureDiskMagic + index;
 }
 
+// A variable the kernel sets for the payload to read, and one the payload
+// leaves behind for the kernel to read.
+constexpr char16_t kFixtureFromKernelName[] = u"LkTestFromKernel";
+constexpr char kFixtureFromKernelValue[] = "from the kernel";
+constexpr char16_t kFixtureFromPayloadName[] = u"LkTestFromPayload";
+constexpr char kFixtureFromPayloadValue[] = "from the payload";
+// Mirrors GBL's Ops::get_fw_api_level() lookup under GBL_EFI_VENDOR_GUID.
+constexpr char16_t kFixtureFwApiLevelName[] = u"gbl_fw_api_level";
+constexpr char kFixtureFwApiLevelValue[] = "202604";

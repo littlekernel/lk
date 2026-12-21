@@ -5,7 +5,9 @@
 #include <lib/unittest.h>
 #include <lk/compiler.h>
 #include <lk/err.h>
+#include <stdlib.h>
 #include <string.h>
+#include <uefi/gbl_efi_common.h>
 #include <uefi/uefi.h>
 
 #include "../defer.h"
@@ -67,9 +69,43 @@ size_t free_pages() {
   return count;
 }
 
-void set_variable(const char16_t *name, const char *value) {
-  efi_set_variable(name, &kFixtureGuid, EFI_VARIABLE_BOOTSERVICE_ACCESS, value,
+void set_variable(const char16_t *name, const EfiGuid &guid,
+                  const char *value) {
+  efi_set_variable(name, &guid, EFI_VARIABLE_BOOTSERVICE_ACCESS, value,
                    strlen(value));
+}
+
+// What a variable held before the test set it. The names the test makes up are
+// its own to delete, but gbl_fw_api_level is the platform's.
+struct SavedVariable {
+  uint32_t attributes;
+  char *data;
+  size_t size;
+};
+
+// Takes a copy, because efi_set_variable() frees what efi_get_variable()
+// points to. A variable that is not there is saved as one of no size.
+bool save_variable(const char16_t *name, const EfiGuid &guid,
+                   SavedVariable *saved) {
+  *saved = {};
+  char *data = nullptr;
+  if (efi_get_variable(name, &guid, &saved->attributes, &data, &saved->size) !=
+      EFI_STATUS_SUCCESS) {
+    return true;
+  }
+  saved->data = static_cast<char *>(malloc(saved->size));
+  if (saved->data == nullptr) {
+    return false;
+  }
+  memcpy(saved->data, data, saved->size);
+  return true;
+}
+
+// Writing no data deletes, which is what a variable that was not there needs.
+void restore_variable(const char16_t *name, const EfiGuid &guid,
+                      const SavedVariable &saved) {
+  efi_set_variable(name, &guid, saved.attributes, saved.data, saved.size);
+  free(saved.data);
 }
 
 bool run_payload() {
@@ -93,6 +129,19 @@ bool run_payload() {
   bio_register_device(&disk);
   DEFER { bio_unregister_device(&disk); };
 
+  SavedVariable fw_api_level;
+  ASSERT_TRUE(save_variable(kFixtureFwApiLevelName, GBL_EFI_VENDOR_GUID,
+                            &fw_api_level),
+              "copy of gbl_fw_api_level");
+  set_variable(kFixtureFromKernelName, kFixtureGuid, kFixtureFromKernelValue);
+  set_variable(kFixtureFwApiLevelName, GBL_EFI_VENDOR_GUID,
+               kFixtureFwApiLevelValue);
+  DEFER {
+    set_variable(kFixtureFromKernelName, kFixtureGuid, "");
+    set_variable(kFixtureFromPayloadName, kFixtureGuid, "");
+    restore_variable(kFixtureFwApiLevelName, GBL_EFI_VENDOR_GUID, fw_api_level);
+  };
+
   // The payload prints the checks that fail. The first load can also grow the
   // kernel heap, which keeps its pages, so it is the second that is measured.
   ASSERT_EQ(0, load_pe_blockdev(image.name), "the payload's checks");
@@ -101,9 +150,21 @@ bool run_payload() {
             g_erase_record.last_offset, "erase byte offset");
   EXPECT_EQ(kFixtureEraseBlocks * kFixtureDiskBlockSize,
             g_erase_record.last_len, "erase byte length");
+  char *value = nullptr;
+  size_t size = 0;
+  EXPECT_EQ(EFI_STATUS_SUCCESS,
+            efi_get_variable(kFixtureFromPayloadName, &kFixtureGuid, nullptr,
+                             &value, &size),
+            "the variable the payload leaves");
+  EXPECT_EQ(strlen(kFixtureFromPayloadValue), size);
+  if (size == strlen(kFixtureFromPayloadValue)) {
+    EXPECT_BYTES_EQ(reinterpret_cast<const uint8_t *>(kFixtureFromPayloadValue),
+                    reinterpret_cast<const uint8_t *>(value), size,
+                    "the variable the payload leaves");
+  }
 
-  set_variable(kFixtureRepeatName, "1");
-  DEFER { set_variable(kFixtureRepeatName, ""); };
+  set_variable(kFixtureRepeatName, kFixtureGuid, "1");
+  DEFER { set_variable(kFixtureRepeatName, kFixtureGuid, ""); };
   const size_t before = free_pages();
   EXPECT_EQ(0, load_pe_blockdev(image.name), "a second run");
   EXPECT_EQ(before, free_pages(), "the run leaked PMM pages");
