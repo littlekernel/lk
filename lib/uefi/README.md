@@ -80,6 +80,7 @@ that calls what the system table it is handed points to:
 | `console.cpp` | `ConOut->OutputString` |
 | `memory.cpp` | pool and page allocation (`LOADER_DATA`), the memory map, `CopyMem`, `SetMem`, `CalculateCrc32` |
 | `events.cpp` | TPL, events (`WaitForEvent`, `NOTIFY_SIGNAL`, timer), timestamp protocol, and `Stall` |
+| `protocols.cpp` | `OpenProtocol`, `CloseProtocol`, `LocateHandle`, `LocateHandleBuffer`, and loaded image |
 
 The payload prints each check that does not hold, with its file and line, and
 returns `EFI_SUCCESS` only if all of them did. The kernel side,
