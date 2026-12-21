@@ -76,6 +76,7 @@ that calls what the system table it is handed points to:
 | File in `test/payload/` | What it checks |
 | --- | --- |
 | `image.cpp` | relocations, data, BSS and the stack as the loader left them |
+| `system_table.cpp` | the table headers, FDT and debug image info configuration tables |
 
 The payload prints each check that does not hold, with its file and line, and
 returns `EFI_SUCCESS` only if all of them did. The kernel side,
