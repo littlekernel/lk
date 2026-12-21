@@ -10,4 +10,11 @@ MODULE_SRCS += $(LOCAL_DIR)/protocol_tests.cpp
 MODULE_DEFINES += LOCAL_DIR=\"$(LOCAL_DIR)\"
 MODULE_SRCDEPS += $(LOCAL_DIR)/../helloworld_aa64.efi
 
+include $(LOCAL_DIR)/payload/payload.mk
+ifneq ($(UEFI_TEST_PAYLOAD),)
+MODULE_SRCS += $(LOCAL_DIR)/payload_tests.cpp
+MODULE_DEFINES += UEFI_TEST_PAYLOAD=\"$(UEFI_TEST_PAYLOAD)\"
+MODULE_SRCDEPS += $(UEFI_TEST_PAYLOAD)
+endif
+
 include make/module.mk
