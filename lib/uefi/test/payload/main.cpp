@@ -28,6 +28,8 @@ const Test kTests[] = {
     {"pages", test_pages},
     {"memory_map", test_memory_map},
     {"memory_services", test_memory_services},
+    {"events", test_events},
+    {"timing", test_timing},
 };
 
 size_t g_checks;
