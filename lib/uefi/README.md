@@ -82,13 +82,14 @@ that calls what the system table it is handed points to:
 | `events.cpp` | TPL, events (`WaitForEvent`, `NOTIFY_SIGNAL`, timer), timestamp protocol, and `Stall` |
 | `protocols.cpp` | `OpenProtocol`, `CloseProtocol`, `LocateHandle`, `LocateHandleBuffer`, and loaded image |
 | `block_io.cpp` | block I/O, block I/O 2 (`CheckEvent(NULL)` polling, flush), and erase block on a fixture device |
+| `variables.cpp` | `GetVariable` and `SetVariable`, including `GBL_EFI_VENDOR_GUID` variables |
 
 The payload prints each check that does not hold, with its file and line, and
 returns `EFI_SUCCESS` only if all of them did. The kernel side,
-`test/payload_tests.cpp`, registers a block device for the payload to find,
-runs it twice, and checks what a run leaves behind: unchanged PMM free-page
-and BIO reference counts. Use `ut uefi_payload_tests` in the LK console to run
-just this test.
+`test/payload_tests.cpp`, registers a block device and sets a variable for the
+payload to find, runs it twice, and checks what a run leaves behind: the
+variable the payload sets, and unchanged PMM free-page and BIO reference
+counts. Use `ut uefi_payload_tests` in the LK console to run just this test.
 
 Where lib/uefi does not do what the UEFI specification asks for, the payload
 says so with `KNOWN_GAP()` in place of `ASSERT_*()`. These do not fail the
