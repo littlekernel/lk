@@ -86,6 +86,12 @@ that calls what the system table it is handed points to:
 | `gbl_boot_control.cpp` | `GBL_EFI_BOOT_CONTROL_PROTOCOL`, `GBL_EFI_AVB_PROTOCOL`, and optional GBL protocols |
 | `gbl_boot_memory.cpp` | `GBL_EFI_BOOT_MEMORY_PROTOCOL` boot buffers, alignment, idempotency, and partition buffers |
 | `gbl_os_config.cpp` | `GBL_EFI_OS_CONFIGURATION_PROTOCOL` and `EFI_RNG_PROTOCOL` |
+| `dt_fixup.cpp` | `EFI_DT_FIXUP_PROTOCOL` `/chosen` merge and size checks |
+
+Between them they cover the boot services, runtime services, and protocols that
+GBL exercises across the Android boot flow (except `ExitBootServices()` and
+`ResetSystem()`, which leave a test nowhere to report to). `uefi_protocol_tests`
+covers the protocol table itself and platform overrides.
 
 The payload prints each check that does not hold, with its file and line, and
 returns `EFI_SUCCESS` only if all of them did. The kernel side,
