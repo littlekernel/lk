@@ -23,6 +23,7 @@ const Test kTests[] = {
     {"image", test_image},
     {"system_table", test_system_table},
     {"configuration_tables", test_configuration_tables},
+    {"console", test_console},
 };
 
 size_t g_checks;
