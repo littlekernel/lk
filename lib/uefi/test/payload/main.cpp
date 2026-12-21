@@ -33,6 +33,8 @@ const Test kTests[] = {
     {"protocols", test_protocols},
     {"block_io", test_block_io},
     {"variables", test_variables},
+    {"gbl_boot_control", test_gbl_boot_control},
+    {"gbl_avb", test_gbl_avb},
 };
 
 size_t g_checks;
