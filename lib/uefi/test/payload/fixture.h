@@ -19,3 +19,16 @@ constexpr EfiGuid kFixtureGuid = {
 // Set by the kernel when it runs the payload again, which then leaves out the
 // list of known gaps that the first run printed.
 constexpr char16_t kFixtureRepeatName[] = u"LkTestRepeat";
+
+// The block device the kernel registers for the payload to find among the
+// machine's own, by what it reads from it: the 64-bit words of the device
+// count up from this one.
+constexpr uint64_t kFixtureDiskMagic = 0x4b53444946454b4c;  // "LKEFIDSK"
+constexpr uint32_t kFixtureDiskBlockSize = 512;
+constexpr uint32_t kFixtureDiskBlocks = 64;
+constexpr uint64_t kFixtureEraseLba = 12;
+constexpr uint32_t kFixtureEraseBlocks = 3;
+constexpr uint64_t fixture_disk_word(uint64_t index) {
+  return kFixtureDiskMagic + index;
+}
+
