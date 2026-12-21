@@ -552,7 +552,7 @@ static inline void x86_restore_flags(x86_flags_t flags) {
 }
 
 static inline void tlbsync_local(vaddr_t address) {
-    asm volatile("invlpg %0" ::"m"(*(uint8_t *)address));
+    asm volatile("invlpg %0" ::"m"(*(uint8_t *)address) : "memory");
 }
 
 void x86_early_init_percpu(void);
