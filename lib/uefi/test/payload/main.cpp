@@ -24,6 +24,10 @@ const Test kTests[] = {
     {"system_table", test_system_table},
     {"configuration_tables", test_configuration_tables},
     {"console", test_console},
+    {"pool", test_pool},
+    {"pages", test_pages},
+    {"memory_map", test_memory_map},
+    {"memory_services", test_memory_services},
 };
 
 size_t g_checks;

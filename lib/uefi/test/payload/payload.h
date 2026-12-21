@@ -58,6 +58,10 @@ void test_image();
 void test_system_table();
 void test_configuration_tables();
 void test_console();
+void test_pool();
+void test_pages();
+void test_memory_map();
+void test_memory_services();
 
 // Opens a singleton protocol the way GBL's BootServices::find_first_and_open()
 // does: LocateHandle(ByProtocol) into a small stack buffer, then OpenProtocol
