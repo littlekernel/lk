@@ -311,12 +311,15 @@ EfiStatus get_physical_memory_map(size_t *memory_map_size,
     *memory_map_size = size_needed;
     return EFI_STATUS_BUFFER_TOO_SMALL;
   }
+  if (memory_map == nullptr && size_needed > 0) {
+    return EFI_STATUS_INVALID_PARAMETER;
+  }
   *memory_map_size = size_needed;
   size_t i = 0;
   memset(memory_map, 0, size_needed);
   list_for_every_entry(get_arena_list(), a, pmm_arena_t, node) {
     memory_map[i].physical_start = a->base;
-    memory_map[i].number_of_pages = a->size / PAGE_SIZE;
+    memory_map[i].number_of_pages = a->size / EFI_PAGE_SIZE;
     memory_map[i].attributes = static_cast<EfiMemoryAttribute>(memory_map[i].attributes | EFI_MEMORY_ATTRIBUTE_EMA_WB);
     memory_map[i].memory_type = EFI_MEMORY_TYPE_LOADER_CODE;
     i++;
