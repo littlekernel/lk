@@ -14,7 +14,10 @@
  * limitations under the License.
  *
  */
+#pragma once
+
 #include <stddef.h>
+#include <stdint.h>
 #include <uefi/types.h>
 
 #include "switch_stack.h"
@@ -23,11 +26,25 @@ constexpr size_t kIoStackSize = 1024ul * 32;
 
 void* get_io_stack();
 
+// Calls func(args...) on the IO stack and returns what it returns. A caller
+// that is on the IO stack already, which a notification callback can be, has
+// the call made where it stands: a second switch would start from the top of
+// the stack again, over the frames in use there.
+template <typename Ret, typename... Params, typename... Args>
+Ret call_on_io_stack(Ret (*func)(Params...), Args... args) {
+  const auto base = reinterpret_cast<uintptr_t>(get_io_stack());
+  const auto frame = reinterpret_cast<uintptr_t>(__builtin_frame_address(0));
+  if (frame >= base && frame < base + kIoStackSize) {
+    return func(args...);
+  }
+  void* io_stack = reinterpret_cast<void*>(base + kIoStackSize);
+  return static_cast<Ret>(call_with_stack(io_stack, func, args...));
+}
+
 template <typename Arg1, EfiStatus (*Func)(Arg1)>
 EfiStatus (*switch_stack_wrapper())(Arg1 arg) {
   auto trampoline = [](Arg1 arg) -> EfiStatus {
-    void* io_stack = reinterpret_cast<char*>(get_io_stack()) + kIoStackSize;
-    return static_cast<EfiStatus>(call_with_stack(io_stack, Func, arg));
+    return call_on_io_stack(Func, arg);
   };
   return trampoline;
 }
@@ -35,8 +52,7 @@ EfiStatus (*switch_stack_wrapper())(Arg1 arg) {
 template <typename Arg1, typename Arg2, EfiStatus (*Func)(Arg1, Arg2)>
 EfiStatus (*switch_stack_wrapper())(Arg1 arg1, Arg2 arg2) {
   auto trampoline = [](Arg1 arg1, Arg2 arg2) -> EfiStatus {
-    void* io_stack = reinterpret_cast<char*>(get_io_stack()) + kIoStackSize;
-    return static_cast<EfiStatus>(call_with_stack(io_stack, Func, arg1, arg2));
+    return call_on_io_stack(Func, arg1, arg2);
   };
   return trampoline;
 }
@@ -45,9 +61,7 @@ template <typename Arg1, typename Arg2, typename Arg3,
           EfiStatus (*Func)(Arg1, Arg2, Arg3)>
 EfiStatus (*switch_stack_wrapper())(Arg1 arg1, Arg2 arg2, Arg3 arg3) {
   auto trampoline = [](Arg1 arg1, Arg2 arg2, Arg3 arg3) -> EfiStatus {
-    void* io_stack = reinterpret_cast<char*>(get_io_stack()) + kIoStackSize;
-    return static_cast<EfiStatus>(
-        call_with_stack(io_stack, Func, arg1, arg2, arg3));
+    return call_on_io_stack(Func, arg1, arg2, arg3);
   };
   return trampoline;
 }
@@ -57,9 +71,7 @@ template <typename Arg1, typename Arg2, typename Arg3, typename Arg4,
 EfiStatus (*switch_stack_wrapper())(Arg1, Arg2, Arg3, Arg4) {
   auto trampoline = [](Arg1 arg1, Arg2 arg2, Arg3 arg3,
                        Arg4 arg4) -> EfiStatus {
-    void* io_stack = reinterpret_cast<char*>(get_io_stack()) + kIoStackSize;
-    return static_cast<EfiStatus>(
-        call_with_stack(io_stack, Func, arg1, arg2, arg3, arg4));
+    return call_on_io_stack(Func, arg1, arg2, arg3, arg4);
   };
   return trampoline;
 }

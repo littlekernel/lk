@@ -34,7 +34,6 @@
 #include "io_buffer.h"
 #include "memory_protocols.h"
 #include "protocol_table_priv.h"
-#include "switch_stack.h"
 #include "thread_utils.h"
 #include "uefi_platform.h"
 
@@ -130,10 +129,8 @@ EfiStatus read_blocks_trampoline(EfiBlockIo2Protocol* self, uint32_t media_id,
                                  size_t buffer_size, void* buffer) {
   auto interface = reinterpret_cast<EfiBlockIo2Interface*>(self);
   auto dev = reinterpret_cast<bdev_t*>(interface->dev);
-  void* io_stack = reinterpret_cast<char*>(get_io_stack()) + kIoStackSize;
-  auto ret = call_with_stack(io_stack, read_blocks_async, dev, lba, token,
-                             buffer_size, buffer);
-  return static_cast<EfiStatus>(ret);
+  return call_on_io_stack(read_blocks_async, dev, lba, token, buffer_size,
+                          buffer);
 }
 
 EfiStatus write_blocks_ex(EfiBlockIo2Protocol* self, uint32_t media_id,

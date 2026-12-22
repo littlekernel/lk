@@ -81,7 +81,7 @@ that calls what the system table it is handed points to:
 | `memory.cpp` | pool and page allocation (`LOADER_DATA`), the memory map, `CopyMem`, `SetMem`, `CalculateCrc32` |
 | `events.cpp` | TPL, events (`WaitForEvent`, `NOTIFY_SIGNAL`, timer), timestamp protocol, and `Stall` |
 | `protocols.cpp` | `OpenProtocol`, `CloseProtocol`, `LocateHandle`, `LocateHandleBuffer`, and loaded image |
-| `block_io.cpp` | block I/O, block I/O 2 (`CheckEvent(NULL)` polling, flush), and erase block on a fixture device |
+| `block_io.cpp` | block I/O, block I/O 2 (`CheckEvent(NULL)` polling, reads from a notification, flush), and erase block on a fixture device |
 | `variables.cpp` | `GetVariable` and `SetVariable`, including `GBL_EFI_VENDOR_GUID` variables |
 | `gbl_boot_control.cpp` | `GBL_EFI_BOOT_CONTROL_PROTOCOL`, `GBL_EFI_AVB_PROTOCOL`, and optional GBL protocols |
 | `gbl_boot_memory.cpp` | `GBL_EFI_BOOT_MEMORY_PROTOCOL` boot buffers, alignment, idempotency, and partition buffers |
@@ -91,7 +91,10 @@ that calls what the system table it is handed points to:
 Between them they cover the boot services, runtime services, and protocols that
 GBL exercises across the Android boot flow (except `ExitBootServices()` and
 `ResetSystem()`, which leave a test nowhere to report to). `uefi_protocol_tests`
-covers the protocol table itself and platform overrides.
+covers the protocol table itself and platform overrides. `uefi_events_tests`
+covers what an application is not there to see of its events:
+`close_all_events()`, which the loader calls when the application returns, and
+`cancel_all_timers()`, which `ExitBootServices()` calls.
 
 The payload prints each check that does not hold, with its file and line, and
 returns `EFI_SUCCESS` only if all of them did. The kernel side,

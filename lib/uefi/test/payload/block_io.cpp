@@ -83,6 +83,31 @@ EfiStatus start_read(EfiBlockIo2Protocol *io, uint32_t media_id, uint64_t lba,
                             g_buffer);
 }
 
+// What the completion of one read takes to read some more.
+struct ReadMore {
+  EfiBlockIoProtocol *io;
+  EfiBlockIo2Protocol *io2;
+  uint32_t media_id;
+  // Of the read that the completion starts.
+  EfiBlockIo2Token token;
+  size_t calls;
+  EfiStatus read_status;
+  EfiStatus start_status;
+};
+
+// Reads block 50 into the third block of g_buffer, and starts a read of block
+// 60 into the fifth.
+void read_more(EfiEvent, void *context) {
+  auto *more = static_cast<ReadMore *>(context);
+  more->calls++;
+  more->read_status = more->io->read_blocks(more->io, more->media_id, 50,
+                                            kBlock, g_buffer + 2 * kBlock);
+  more->token.transaction_status = EFI_STATUS_NOT_READY;
+  more->start_status =
+      more->io2->read_blocks_ex(more->io2, more->media_id, 60, &more->token,
+                                kBlock, g_buffer + 4 * kBlock);
+}
+
 }  // namespace
 
 void test_block_io() {
@@ -183,6 +208,46 @@ void test_block_io() {
       ASSERT_EQ(1, completion.calls);
       ASSERT_EQ(EFI_STATUS_SUCCESS, token.transaction_status);
       ASSERT_TRUE(holds_disk(g_buffer, 40, 2));
+    }
+
+    // A notification runs at TPL_CALLBACK, where block I/O may be called: the
+    // completion of one read reads a block, and starts the read of another.
+    {
+      ReadMore more = {};
+      more.io = io;
+      more.io2 = io2;
+      more.media_id = media_id;
+      ASSERT_EQ(EFI_STATUS_SUCCESS,
+                bs()->create_event(0, 0, nullptr, nullptr, &more.token.event));
+      DEFER {
+        ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->close_event(more.token.event));
+      };
+      EfiBlockIo2Token token = {};
+      ASSERT_EQ(EFI_STATUS_SUCCESS,
+                bs()->create_event(EFI_EVENT_TYPE_NOTIFY_SIGNAL,
+                                   EFI_TPL_CALLBACK, read_more, &more,
+                                   &token.event));
+      DEFER { ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->close_event(token.event)); };
+      ASSERT_EQ(EFI_STATUS_SUCCESS, start_read(io2, media_id, 22, 1, &token));
+      EfiStatus poll_status = EFI_STATUS_INVALID_PARAMETER;
+      for (int i = 0; more.calls == 0 && i < 10000; i++) {
+        poll_status = bs()->check_event(nullptr);
+        if (poll_status != EFI_STATUS_INVALID_PARAMETER) {
+          break;
+        }
+      }
+      ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER, poll_status);
+      ASSERT_EQ(1, more.calls);
+      ASSERT_EQ(EFI_STATUS_SUCCESS, more.start_status);
+      size_t index = SIZE_MAX;
+      ASSERT_EQ(EFI_STATUS_SUCCESS,
+                bs()->wait_for_event(1, &more.token.event, &index));
+      ASSERT_EQ(EFI_STATUS_SUCCESS, more.token.transaction_status);
+      ASSERT_EQ(EFI_STATUS_SUCCESS, more.read_status);
+      ASSERT_EQ(EFI_STATUS_SUCCESS, token.transaction_status);
+      ASSERT_TRUE(holds_disk(g_buffer, 22, 1));
+      ASSERT_TRUE(holds_disk(g_buffer + 2 * kBlock, 50, 1));
+      ASSERT_TRUE(holds_disk(g_buffer + 4 * kBlock, 60, 1));
     }
 
     // Empty async read completes immediately; OOB read fails with END_OF_MEDIA.

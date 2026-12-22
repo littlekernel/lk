@@ -17,17 +17,20 @@
 
 #ifndef __LIB_UEFI_EVENTS_H_
 #define __LIB_UEFI_EVENTS_H_
+#include <atomic>
 #include <kernel/event.h>
 #include <kernel/thread.h>
+#include <kernel/timer.h>
 #include <lk/list.h>
 #include <uefi/types.h>
 
 struct EfiEventImpl final {
   EfiEventType type;
   event_t ev;
+  timer_t timer;
   EfiEventNotify notify_fn = nullptr;
   void *notify_ctx = nullptr;
-  volatile bool callback_called = false;
+  std::atomic<bool> notify_pending = false;
   thread_t *creator_thread = nullptr;
   bool ready() const { return event_is_signaled(&ev); }
   struct list_node node;
@@ -47,5 +50,11 @@ EfiStatus create_event(EfiEventType type, EfiTpl notify_tpl,
 EfiStatus close_event(EfiEvent event);
 
 EfiStatus set_timer(EfiEvent event, EfiTimerDelay type, uint64_t trigger_time);
+
+// Closes the events that an application left open when it returned.
+void close_all_events();
+
+// Stops the timer of every event, as ExitBootServices() does.
+void cancel_all_timers();
 
 #endif
