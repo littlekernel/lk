@@ -72,8 +72,7 @@ void test_variables() {
   cleanup();
   DEFER { cleanup(); };
 
-  ASSERT_TRUE(get(kName, guid).status != EFI_STATUS_SUCCESS);
-  KNOWN_GAP_EQ(EFI_STATUS_NOT_FOUND, get(kName, guid).status);
+  ASSERT_EQ(EFI_STATUS_NOT_FOUND, get(kName, guid).status);
 
   ASSERT_EQ(EFI_STATUS_SUCCESS, set(kName, guid, kBootService, "first"));
   Value value = get(kName, guid);
@@ -113,17 +112,17 @@ void test_variables() {
   // A write of nothing deletes.
   ASSERT_EQ(EFI_STATUS_SUCCESS,
             set(kName, kOtherGuid, kBootService | kRuntime, ""));
-  ASSERT_TRUE(get(kName, kOtherGuid).status != EFI_STATUS_SUCCESS);
+  ASSERT_EQ(EFI_STATUS_NOT_FOUND, get(kName, kOtherGuid).status);
   ASSERT_TRUE(get(kName, guid).is("second value, more"));
   ASSERT_EQ(EFI_STATUS_SUCCESS, set(kName, guid, kBootService, ""));
-  ASSERT_TRUE(get(kName, guid).status != EFI_STATUS_SUCCESS);
+  ASSERT_EQ(EFI_STATUS_NOT_FOUND, get(kName, guid).status);
 
   // Non-volatile storage is optional: skip when unsupported, otherwise check
   // round-trip and delete the variable.
   const EfiStatus nv_status =
       set(kName, guid, kNonVolatile | kBootService, "kept");
   if (nv_status == EFI_STATUS_UNSUPPORTED) {
-    ASSERT_TRUE(get(kName, guid).status != EFI_STATUS_SUCCESS);
+    ASSERT_EQ(EFI_STATUS_NOT_FOUND, get(kName, guid).status);
   } else {
     ASSERT_EQ(EFI_STATUS_SUCCESS, nv_status);
     value = get(kName, guid);
@@ -131,7 +130,7 @@ void test_variables() {
     ASSERT_EQ(kNonVolatile | kBootService, value.attributes);
     ASSERT_EQ(EFI_STATUS_SUCCESS,
               set(kName, guid, kNonVolatile | kBootService, ""));
-    ASSERT_TRUE(get(kName, guid).status != EFI_STATUS_SUCCESS);
+    ASSERT_EQ(EFI_STATUS_NOT_FOUND, get(kName, guid).status);
   }
 
   ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,

@@ -71,23 +71,25 @@ EfiStatus GetVariable(const uint16_t *VariableName, const EfiGuid *VendorGuid,
 
   char *data_in_mem;
   size_t data_in_mem_size;
-  if (efi_get_variable(reinterpret_cast<const char16_t *>(VariableName), VendorGuid, Attributes, &data_in_mem, &data_in_mem_size) == EFI_STATUS_SUCCESS) {
-    if (data_in_mem_size > *DataSize) {
-      *DataSize = data_in_mem_size;
-      return EFI_STATUS_BUFFER_TOO_SMALL;
-    }
-    if (Data == nullptr && data_in_mem_size > 0) {
-      return EFI_STATUS_INVALID_PARAMETER;
-    }
-    *DataSize = data_in_mem_size;
-    if (data_in_mem_size > 0) {
-      memcpy(Data, data_in_mem, data_in_mem_size);
-    }
-    return EFI_STATUS_SUCCESS;
+  const EfiStatus status = efi_get_variable(
+      reinterpret_cast<const char16_t *>(VariableName), VendorGuid, Attributes,
+      &data_in_mem, &data_in_mem_size);
+  if (status != EFI_STATUS_SUCCESS) {
+    LTRACEF("%s(%s) not found\n", __FUNCTION__, buffer);
+    return status;
   }
-
-  LTRACEF("%s(%s) is unsupported\n", __FUNCTION__, buffer);
-  return EFI_STATUS_UNSUPPORTED;
+  if (data_in_mem_size > *DataSize) {
+    *DataSize = data_in_mem_size;
+    return EFI_STATUS_BUFFER_TOO_SMALL;
+  }
+  if (Data == nullptr && data_in_mem_size > 0) {
+    return EFI_STATUS_INVALID_PARAMETER;
+  }
+  *DataSize = data_in_mem_size;
+  if (data_in_mem_size > 0) {
+    memcpy(Data, data_in_mem, data_in_mem_size);
+  }
+  return EFI_STATUS_SUCCESS;
 }
 
 EfiStatus SetVirtualAddressMap(size_t MemoryMapSize, size_t DescriptorSize,
