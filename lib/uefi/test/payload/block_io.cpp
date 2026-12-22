@@ -205,9 +205,7 @@ void test_block_io() {
     }
 
     // FlushBlocksEx() with an event must signal it on completion (GBL treats
-    // UNSUPPORTED and NOT_FOUND as no-ops). lib/uefi returns EFI_SUCCESS
-    // without signalling the token's event, which would hang GBL's async flush
-    // wait loop.
+    // UNSUPPORTED and NOT_FOUND as no-ops).
     {
       Completion completion = {};
       EfiBlockIo2Token token = {};
@@ -221,11 +219,17 @@ void test_block_io() {
       if (flush_ex != EFI_STATUS_UNSUPPORTED &&
           flush_ex != EFI_STATUS_NOT_FOUND) {
         ASSERT_EQ(EFI_STATUS_SUCCESS, flush_ex);
-        // Poll once to flush any deferred callback without tripping
-        // CheckEvent(nullptr)'s exponential sleep backoff while the gap holds.
-        bs()->check_event(nullptr);
-        KNOWN_GAP_EQ(1, completion.calls);
-        KNOWN_GAP_EQ(EFI_STATUS_SUCCESS, token.transaction_status);
+        EfiStatus poll_status = EFI_STATUS_INVALID_PARAMETER;
+        for (int i = 0; completion.calls == 0 && i < 10000; i++) {
+          poll_status = bs()->check_event(nullptr);
+          if (poll_status != EFI_STATUS_INVALID_PARAMETER) {
+            break;
+          }
+        }
+        ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER, poll_status);
+        ASSERT_EQ(1, completion.calls);
+        ASSERT_EQ(EFI_STATUS_SUCCESS, token.transaction_status);
+        ASSERT_EQ(EFI_STATUS_SUCCESS, io2->flush_blocks_ex(io2, nullptr));
       }
     }
   }

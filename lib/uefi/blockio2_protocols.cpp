@@ -146,6 +146,12 @@ EfiStatus write_blocks_ex(EfiBlockIo2Protocol* self, uint32_t media_id,
 }
 
 EfiStatus flush_blocks_ex(EfiBlockIo2Protocol* self, EfiBlockIo2Token* token) {
+  if (token != nullptr) {
+    token->transaction_status = EFI_STATUS_SUCCESS;
+    if (token->event != nullptr) {
+      signal_event(token->event);
+    }
+  }
   return EFI_STATUS_SUCCESS;
 }
 
