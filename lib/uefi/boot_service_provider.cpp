@@ -248,7 +248,7 @@ EfiStatus install_configuration_table(const EfiGuid *guid, void *table) {
 }
 
 void copy_mem(void *dest, const void *src, size_t len) {
-  memcpy(dest, src, len);
+  memmove(dest, src, len);
 }
 void set_mem(void *buf, size_t len, uint8_t val) { memset(buf, val, len); }
 

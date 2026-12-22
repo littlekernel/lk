@@ -210,12 +210,11 @@ void test_memory_map() {
 
 void test_memory_services() {
   // CopyMem() copies as if through a third buffer, whichever way the two
-  // ranges overlap. lib/uefi copies forwards, which is wrong for a destination
-  // that starts inside the source.
+  // ranges overlap.
   ASSERT_TRUE(copy_mem_is_right(0));
   ASSERT_TRUE(copy_mem_is_right(8));
   ASSERT_TRUE(copy_mem_is_right(16));
-  KNOWN_GAP(copy_mem_is_right(40));
+  ASSERT_TRUE(copy_mem_is_right(40));
   ASSERT_TRUE(copy_mem_is_right(72));
 
   uint8_t buffer[96];
