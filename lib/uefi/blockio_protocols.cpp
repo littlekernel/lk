@@ -30,7 +30,6 @@
 #include "io_stack.h"
 #include "io_buffer.h"
 #include "protocol_table_priv.h"
-#include "switch_stack.h"
 #include "uefi_platform.h"
 
 namespace {
@@ -39,7 +38,6 @@ struct EfiBlockIoInterface {
   EfiBlockIoProtocol protocol;
   void *dev;
   EfiBlockIoMedia media;
-  void *io_stack;
 };
 
 EfiStatus read_blocks(EfiBlockIoProtocol *self, uint32_t media_id, uint64_t lba,
@@ -50,10 +48,6 @@ EfiStatus read_blocks(EfiBlockIoProtocol *self, uint32_t media_id, uint64_t lba,
     printf("OOB read %s %llu %u\n", dev->name, lba, dev->block_count);
     return EFI_STATUS_END_OF_MEDIA;
   }
-  if (interface->io_stack == nullptr) {
-    printf("No IO stack allocted.\n");
-    return EFI_STATUS_OUT_OF_RESOURCES;
-  }
 
   if (buffer_size == 0) {
     return EFI_STATUS_SUCCESS;
@@ -63,9 +57,8 @@ EfiStatus read_blocks(EfiBlockIoProtocol *self, uint32_t media_id, uint64_t lba,
     return EFI_STATUS_INVALID_PARAMETER;
   }
 
-  const size_t bytes_read =
-      call_with_stack(interface->io_stack, bio_read_block, dev, kernel_buffer, lba,
-                      buffer_size / dev->block_size);
+  const size_t bytes_read = call_on_io_stack(
+      bio_read_block, dev, kernel_buffer, lba, buffer_size / dev->block_size);
   if (bytes_read != buffer_size) {
     printf("Failed to read %zu bytes from %s\n", buffer_size, dev->name);
     return EFI_STATUS_DEVICE_ERROR;
@@ -179,8 +172,7 @@ void close_tracked_bdevs() {
 
 __WEAK EfiStatus open_block_device(EfiHandle handle, const void** intf) {
   printf("%s(%p)\n", __FUNCTION__, handle);
-  auto io_stack = get_io_stack();
-  if (io_stack == nullptr) {
+  if (get_io_stack() == nullptr) {
     return EFI_STATUS_OUT_OF_RESOURCES;
   }
   bdev_t *dev = nullptr;
@@ -214,7 +206,6 @@ __WEAK EfiStatus open_block_device(EfiHandle handle, const void** intf) {
   interface->media.block_size = dev->block_size;
   interface->media.io_align = interface->media.block_size;
   interface->media.last_block = dev->block_count - 1;
-  interface->io_stack = reinterpret_cast<char *>(io_stack) + kIoStackSize;
   *intf = interface;
   close_dev_on_failure = false;
   return EFI_STATUS_SUCCESS;

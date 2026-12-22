@@ -17,6 +17,36 @@ void notify(EfiEvent event, void *context) {
   notified->calls++;
 }
 
+void signal_target(EfiEvent, void *context) {
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
+            bs()->signal_event(static_cast<EfiEvent>(context)));
+}
+
+struct ReentryState {
+  size_t calls;
+  size_t depth;
+  size_t max_depth;
+  size_t target_calls;
+};
+
+void self_signalling_notify(EfiEvent event, void *context) {
+  auto *state = static_cast<ReentryState *>(context);
+  state->depth++;
+  DEFER { state->depth--; };
+  if (state->depth > state->max_depth) {
+    state->max_depth = state->depth;
+  }
+  state->calls++;
+  if (state->calls < state->target_calls) {
+    ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->signal_event(event));
+  }
+  // CreateEvent() inside an active callback must not re-enter it.
+  EfiEvent tmp = nullptr;
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
+            bs()->create_event(0, 0, nullptr, nullptr, &tmp));
+  ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->close_event(tmp));
+}
+
 }  // namespace
 
 void test_events() {
@@ -42,19 +72,20 @@ void test_events() {
     ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->signal_event(events[1]));
     ASSERT_EQ(EFI_STATUS_NOT_READY, bs()->check_event(events[0]));
 
-    // WaitForEvent() says which of its events is signalled, and takes the
-    // signal with it as CheckEvent() does. lib/uefi leaves the event signalled
-    // after either.
+    // WaitForEvent() says which of its events is signalled, and clears the
+    // signal as CheckEvent() does.
     size_t index = SIZE_MAX;
     ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->wait_for_event(2, events, &index));
     ASSERT_EQ(1, index);
-    KNOWN_GAP_EQ(EFI_STATUS_NOT_READY, bs()->check_event(events[1]));
+    ASSERT_EQ(EFI_STATUS_NOT_READY, bs()->check_event(events[1]));
     ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->signal_event(events[0]));
     ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->check_event(events[0]));
-    KNOWN_GAP_EQ(EFI_STATUS_NOT_READY, bs()->check_event(events[0]));
+    ASSERT_EQ(EFI_STATUS_NOT_READY, bs()->check_event(events[0]));
     // Only a timer event has a time to set.
-    KNOWN_GAP_EQ(EFI_STATUS_INVALID_PARAMETER,
-                 bs()->set_timer(events[0], EFI_TIMER_DELAY_TIMER_CANCEL, 0));
+    ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
+              bs()->set_timer(events[0], EFI_TIMER_DELAY_TIMER_CANCEL, 0));
+    ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
+              bs()->set_timer(nullptr, EFI_TIMER_DELAY_TIMER_CANCEL, 0));
   }
 
   // GBL's async BlockIo2/EraseBlock wrappers use NOTIFY_SIGNAL events at
@@ -68,20 +99,158 @@ void test_events() {
     DEFER { ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->close_event(event)); };
     ASSERT_EQ(0, notified.calls);
     ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER, bs()->check_event(nullptr));
+    ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER, bs()->check_event(event));
+    // WaitForEvent() does not wait for an event that notifies, and says which
+    // of its events that is.
+    EfiEvent plain = nullptr;
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              bs()->create_event(0, 0, nullptr, nullptr, &plain));
+    DEFER { ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->close_event(plain)); };
+    EfiEvent events[2] = {plain, event};
+    size_t index = SIZE_MAX;
+    ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
+              bs()->wait_for_event(2, events, &index));
+    ASSERT_EQ(1, index);
     ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->signal_event(event));
     ASSERT_EQ(1, notified.calls);
     ASSERT_EQ(event, notified.event);
     ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->signal_event(event));
-    KNOWN_GAP_EQ(2, notified.calls);
+    ASSERT_EQ(2, notified.calls);
   }
 
-  // GBL's Timeout uses timer events and SetTimer().
-  EfiEvent timer = nullptr;
-  KNOWN_GAP_EQ(EFI_STATUS_SUCCESS,
-               bs()->create_event(EFI_EVENT_TYPE_TIMER, 0, nullptr, nullptr,
-                                  &timer));
-  if (timer != nullptr) {
-    ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->close_event(timer));
+  // GBL's Timeout uses timer events, SetTimer(TimerRelative) (including
+  // re-arming via reset()), and CheckEvent() polling.
+  constexpr uint64_t kEfiTicksPerMs = 10000;
+  {
+    EfiEvent timer = nullptr;
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              bs()->create_event(EFI_EVENT_TYPE_TIMER, 0, nullptr, nullptr,
+                                 &timer));
+    DEFER { ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->close_event(timer)); };
+
+    ASSERT_EQ(EFI_STATUS_NOT_READY, bs()->check_event(timer));
+    // Arm a far-future timer and cancel it before it can fire.
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              bs()->set_timer(timer, EFI_TIMER_DELAY_TIMER_RELATIVE,
+                              60000 * kEfiTicksPerMs));
+    ASSERT_EQ(EFI_STATUS_NOT_READY, bs()->check_event(timer));
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              bs()->set_timer(timer, EFI_TIMER_DELAY_TIMER_CANCEL, 0));
+    ASSERT_EQ(EFI_STATUS_NOT_READY, bs()->check_event(timer));
+
+    // Arm a far-future timer then re-arm it to 10 ms (GBL Timeout::reset()).
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              bs()->set_timer(timer, EFI_TIMER_DELAY_TIMER_RELATIVE,
+                              60000 * kEfiTicksPerMs));
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              bs()->set_timer(timer, EFI_TIMER_DELAY_TIMER_RELATIVE,
+                              10 * kEfiTicksPerMs));
+    size_t index = SIZE_MAX;
+    ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->wait_for_event(1, &timer, &index));
+    ASSERT_EQ(0, index);
+    ASSERT_EQ(EFI_STATUS_NOT_READY, bs()->check_event(timer));
+
+    // Periodic timer fires repeatedly until cancelled.
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              bs()->set_timer(timer, EFI_TIMER_DELAY_TIMER_PERIODIC,
+                              10 * kEfiTicksPerMs));
+    for (int i = 0; i < 2; i++) {
+      index = SIZE_MAX;
+      ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->wait_for_event(1, &timer, &index));
+      ASSERT_EQ(0, index);
+    }
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              bs()->set_timer(timer, EFI_TIMER_DELAY_TIMER_CANCEL, 0));
+  }
+
+  // Timer + NOTIFY_SIGNAL delivers callbacks via CheckEvent(nullptr).
+  {
+    Notified notified = {};
+    EfiEvent timer = nullptr;
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              bs()->create_event(
+                  static_cast<EfiEventType>(EFI_EVENT_TYPE_TIMER |
+                                            EFI_EVENT_TYPE_NOTIFY_SIGNAL),
+                  EFI_TPL_CALLBACK, notify, &notified, &timer));
+    DEFER { ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->close_event(timer)); };
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              bs()->set_timer(timer, EFI_TIMER_DELAY_TIMER_RELATIVE,
+                              10 * kEfiTicksPerMs));
+    EfiStatus poll_status = EFI_STATUS_INVALID_PARAMETER;
+    for (int i = 0; notified.calls == 0 && i < 10000; i++) {
+      poll_status = bs()->check_event(nullptr);
+      if (poll_status != EFI_STATUS_INVALID_PARAMETER) {
+        break;
+      }
+    }
+    ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER, poll_status);
+    ASSERT_EQ(1, notified.calls);
+    ASSERT_EQ(timer, notified.event);
+
+    // A cancelled timer does not notify afterwards, also when it had expired
+    // by then, which Stall() gives it the time for. Whether it notified before
+    // the cancel is up to when the firmware dispatches.
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              bs()->set_timer(timer, EFI_TIMER_DELAY_TIMER_RELATIVE,
+                              10 * kEfiTicksPerMs));
+    ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->stall(20000));
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              bs()->set_timer(timer, EFI_TIMER_DELAY_TIMER_CANCEL, 0));
+    const size_t calls = notified.calls;
+    ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER, bs()->check_event(nullptr));
+    ASSERT_EQ(calls, notified.calls);
+  }
+
+  // WaitForEvent() on an ordinary event must still dispatch TIMER|NOTIFY_SIGNAL
+  // callbacks that signal it, in both single-event and multi-event waits.
+  {
+    EfiEvent idle = nullptr;
+    EfiEvent done = nullptr;
+    EfiEvent timer = nullptr;
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              bs()->create_event(0, 0, nullptr, nullptr, &idle));
+    DEFER { ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->close_event(idle)); };
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              bs()->create_event(0, 0, nullptr, nullptr, &done));
+    DEFER { ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->close_event(done)); };
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              bs()->create_event(
+                  static_cast<EfiEventType>(EFI_EVENT_TYPE_TIMER |
+                                            EFI_EVENT_TYPE_NOTIFY_SIGNAL),
+                  EFI_TPL_CALLBACK, signal_target, done, &timer));
+    DEFER { ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->close_event(timer)); };
+
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              bs()->set_timer(timer, EFI_TIMER_DELAY_TIMER_RELATIVE,
+                              10 * kEfiTicksPerMs));
+    size_t index = SIZE_MAX;
+    ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->wait_for_event(1, &done, &index));
+    ASSERT_EQ(0, index);
+    ASSERT_EQ(EFI_STATUS_NOT_READY, bs()->check_event(done));
+
+    EfiEvent pair[2] = {idle, done};
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              bs()->set_timer(timer, EFI_TIMER_DELAY_TIMER_RELATIVE,
+                              10 * kEfiTicksPerMs));
+    index = SIZE_MAX;
+    ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->wait_for_event(2, pair, &index));
+    ASSERT_EQ(1, index);
+    ASSERT_EQ(EFI_STATUS_NOT_READY, bs()->check_event(done));
+  }
+
+  // Self-signalling or calling CreateEvent() from a callback drains
+  // iteratively without re-entering the active callback.
+  {
+    ReentryState state = {0, 0, 0, 4};
+    EfiEvent event = nullptr;
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              bs()->create_event(EFI_EVENT_TYPE_NOTIFY_SIGNAL, EFI_TPL_CALLBACK,
+                                 self_signalling_notify, &state, &event));
+    DEFER { ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->close_event(event)); };
+    ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->signal_event(event));
+    ASSERT_EQ(4, state.calls);
+    ASSERT_EQ(1, state.max_depth);
+    ASSERT_EQ(0, state.depth);
   }
 }
 

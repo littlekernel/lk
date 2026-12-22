@@ -372,6 +372,17 @@ EfiStatus free_pages(EfiPhysicalAddr memory, size_t pages) {
   return ::free_pages(reinterpret_cast<void *>(memory), pages);
 }
 
+// ExitBootServices() stops the timers before it calls the platform's
+// exit_boot_services(): one that went on firing would write to an event in
+// memory that is the OS loader's from then on. They stay stopped when the
+// platform refuses the call, after which an application is left with the
+// memory services alone.
+EfiStatus stop_timers_and_exit_boot_services(EfiHandle image_handle,
+                                             size_t map_key) {
+  cancel_all_timers();
+  return exit_boot_services(image_handle, map_key);
+}
+
 } // namespace
 
 UEFI_DEFAULT_PROTOCOL(EFI_LOADED_IMAGE_PROTOCOL_GUID, .open = open_loaded_image,
@@ -397,7 +408,7 @@ void setup_boot_service_table(EfiBootService *service) {
   service->load_image = load_image;
   service->locate_device_path = locate_device_path;
   service->install_configuration_table = install_configuration_table;
-  service->exit_boot_services = exit_boot_services;
+  service->exit_boot_services = stop_timers_and_exit_boot_services;
   service->copy_mem = copy_mem;
   service->set_mem = set_mem;
   service->open_protocol = open_protocol;

@@ -40,6 +40,7 @@
 #include "configuration_table.h"
 #include "debug_support.h"
 #include "defer.h"
+#include "events.h"
 #include "image_permissions.h"
 #include "memory_protocols.h"
 #include "pe.h"
@@ -267,6 +268,7 @@ int load_sections_and_execute(ImageReader *reader,
   DEFER { reset_heap(); };
   DEFER { release_boot_buffers(); };
   DEFER { close_tracked_bdevs(); };
+  DEFER { close_all_events(); };
   const size_t virtual_size = ROUNDUP(
       static_cast<size_t>(optional_header->SizeOfImage), PAGE_SIZE);
   const auto image_base = static_cast<char *>(
