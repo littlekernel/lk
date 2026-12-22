@@ -9,6 +9,7 @@
 #include <kernel/vm.h>
 #include <lib/unittest.h>
 #include <lk/err.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "../defer.h"
@@ -181,9 +182,48 @@ bool allocate_pages_permissions() {
     END_TEST;
 }
 
+bool memory_map_uses_efi_page_size() {
+    BEGIN_TEST;
+    size_t map_size = 0;
+    size_t map_key = 0;
+    size_t desc_size = 0;
+    uint32_t desc_version = 0;
+    ASSERT_EQ(EFI_STATUS_BUFFER_TOO_SMALL,
+              get_physical_memory_map(&map_size, nullptr, &map_key, &desc_size,
+                                      &desc_version),
+              "size probe reports required bytes");
+    ASSERT_GT(map_size, 0u, "at least one PMM arena");
+    ASSERT_EQ(sizeof(EfiMemoryDescriptor), desc_size, "descriptor size");
+    ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
+              get_physical_memory_map(&map_size, nullptr, &map_key, &desc_size,
+                                      &desc_version),
+              "non-empty NULL map rejected");
+
+    auto *descs = static_cast<EfiMemoryDescriptor *>(malloc(map_size));
+    ASSERT_NONNULL(descs, "memory map buffer");
+    DEFER { free(descs); };
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              get_physical_memory_map(&map_size, descs, &map_key, &desc_size,
+                                      &desc_version),
+              "fetch physical memory map");
+
+    size_t i = 0;
+    pmm_arena_t *arena;
+    list_for_every_entry(get_arena_list(), arena, pmm_arena_t, node) {
+        ASSERT_LT(i, map_size / desc_size, "descriptor count matches arenas");
+        ASSERT_EQ(arena->base, descs[i].physical_start, "arena physical base");
+        ASSERT_EQ(arena->size / EFI_PAGE_SIZE, descs[i].number_of_pages,
+                  "descriptor counts 4 KiB EFI pages");
+        i++;
+    }
+    ASSERT_EQ(map_size / desc_size, i, "no trailing descriptors");
+    END_TEST;
+}
+
 }  // namespace
 
 BEGIN_TEST_CASE(uefi_memory_protocols)
 RUN_TEST(fixed_address_allocation)
 RUN_TEST(allocate_pages_permissions)
+RUN_TEST(memory_map_uses_efi_page_size)
 END_TEST_CASE(uefi_memory_protocols)

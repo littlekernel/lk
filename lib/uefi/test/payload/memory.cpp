@@ -199,14 +199,13 @@ void test_memory_map() {
     }
   }
   // The map accounts for the memory this application is made of and for
-  // what it allocated. A descriptor counts 4 KiB pages; lib/uefi counts the
-  // kernel's, so that with larger ones a descriptor ends short of its
-  // memory, and of whichever of these lies in the rest.
-  KNOWN_GAP(map.find(reinterpret_cast<uintptr_t>(&__ImageBase), image_size()) !=
-            nullptr);
-  KNOWN_GAP(map.find(pages, 2 * EFI_PAGE_SIZE) != nullptr);
-  KNOWN_GAP(map.find(reinterpret_cast<uintptr_t>(map.buffer), map.size) !=
-            nullptr);
+  // what it allocated (descriptors count 4 KiB EFI pages on every host granule).
+  ASSERT_TRUE(
+      map.find(reinterpret_cast<uintptr_t>(&__ImageBase), image_size()) !=
+      nullptr);
+  ASSERT_TRUE(map.find(pages, 2 * EFI_PAGE_SIZE) != nullptr);
+  ASSERT_TRUE(
+      map.find(reinterpret_cast<uintptr_t>(map.buffer), map.size) != nullptr);
 }
 
 void test_memory_services() {
