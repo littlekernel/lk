@@ -105,7 +105,6 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 
 - APLIC + IMSIC support
 - CLIC support [#527]
-- current_time() off by 2.4% at 32768Hz (divides by rate/1000)
 - No way to keep the compiler from using FP registers in kernel code
 - MSI: every platform returns ERR_NOT_SUPPORTED
 - sifive_u qemu timers [#369]
@@ -243,6 +242,7 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 
 ## Recently landed
 
+- ~~riscv current_time() and current_time_hires() accurate at non-MHz rates (e.g. 32768Hz)~~
 - ~~clang LTO on cortex-m; PendSV assert that only fires on real hardware; UP arm64 spin_trylock~~
 - ~~tcp server fixes: checked resets, repeated SYNs, SYN in TIME_WAIT [#580], accept queue, window probes, keepalives answered; run-tcp-stress.py with the host's TCP as the client; e1000 ring and virtio-net checksum fixes it turned up~~
 - ~~Fail the link when the image outgrows its ROM: `ROMSIZE` check in `arch/arm/system-twosegment.ld` and `arch/riscv/linker-twosegment.ld`~~

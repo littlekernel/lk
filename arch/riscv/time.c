@@ -36,8 +36,8 @@ status_t platform_set_oneshot_timer (platform_timer_callback callback, void *arg
     // enable the timer
     riscv_csr_set(RISCV_CSR_XIE, RISCV_CSR_XIE_TIE);
 
-    // convert interval to ticks
-    uint64_t ticks = riscv_get_time() + (((uint64_t)interval * ARCH_RISCV_MTIME_RATE) / 1000u);
+    // convert interval to ticks, rounding up so the timer never fires early
+    uint64_t ticks = riscv_get_time() + (((uint64_t)interval * ARCH_RISCV_MTIME_RATE + 999u) / 1000u);
 #if RISCV_M_MODE
     clint_set_timer(ticks);
 #elif RISCV_S_MODE
@@ -61,14 +61,22 @@ lk_bigtime_t current_time_hires(void) {
 #if ARCH_RISCV_MTIME_RATE % 1000000 == 0
     return riscv_get_time() / (ARCH_RISCV_MTIME_RATE / 1000000u);
 #else
-    // a rate that is not a whole number of MHz only gets millisecond resolution,
-    // matching current_time()
-    return current_time() * 1000llu;
+    const uint64_t ticks = riscv_get_time();
+    const uint64_t sec = ticks / ARCH_RISCV_MTIME_RATE;
+    const uint64_t rem = ticks % ARCH_RISCV_MTIME_RATE;
+    return sec * 1000000ULL + (rem * 1000000ULL) / ARCH_RISCV_MTIME_RATE;
 #endif
 }
 
 lk_time_t current_time(void) {
-    return riscv_get_time() / (ARCH_RISCV_MTIME_RATE / 1000u);
+#if ARCH_RISCV_MTIME_RATE % 1000 == 0
+    return (lk_time_t)(riscv_get_time() / (ARCH_RISCV_MTIME_RATE / 1000u));
+#else
+    const uint64_t ticks = riscv_get_time();
+    const uint64_t sec = ticks / ARCH_RISCV_MTIME_RATE;
+    const uint64_t rem = ticks % ARCH_RISCV_MTIME_RATE;
+    return (lk_time_t)(sec * 1000ULL + (rem * 1000ULL) / ARCH_RISCV_MTIME_RATE);
+#endif
 }
 
 void platform_stop_timer(void) {
