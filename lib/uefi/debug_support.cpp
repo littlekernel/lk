@@ -21,22 +21,10 @@
 #include <stdio.h>
 #include <string.h>
 #include <uefi/boot_service.h>
-#include <uefi/protocols/device_path_protocol.h>
 #include <uefi/protocols/loaded_image_protocol.h>
 #include <uefi/types.h>
 
-#include "charset.h"
 #include "uefi_platform.h"
-
-struct EFI_DEVICE_PATH_FILE_PATH_PROTOCOL {
-  EfiDevicePathProtocol dp;
-  uint16_t str[];
-};
-
-static constexpr size_t EFI_DEVICE_PATH_TYPE_END = 0x7f;
-static constexpr size_t EFI_DEVICE_PATH_SUB_TYPE_END = 0xff;
-static constexpr size_t EFI_DEVICE_PATH_TYPE_MEDIA_DEVICE = 0x4;
-static constexpr size_t EFI_DEVICE_PATH_SUB_TYPE_FILE_PATH = 0x4;
 
 namespace {
   struct EfiSystemTablePointer *efi_systab_pointer = nullptr;
@@ -202,61 +190,21 @@ void efi_core_remove_debug_image_info_entry(EfiHandle image_handle)
     ~EFI_DEBUG_IMAGE_INFO_UPDATE_IN_PROGRESS;
 }
 
-EfiStatus setup_debug_support(EfiSystemTable &table,
-			      char *image_base,
-			      size_t virtual_size,
-			      const char *dev_name) {
-  EfiLoadedImageProtocol *efiLoadedImageProtocol = nullptr;
-
-  allocate_pool(EFI_MEMORY_TYPE_BOOT_SERVICES_DATA,
-		sizeof(EfiLoadedImageProtocol),
-		reinterpret_cast<void **>(&efiLoadedImageProtocol));
-  memset(efiLoadedImageProtocol, 0, sizeof(EfiLoadedImageProtocol));
-
-  efiLoadedImageProtocol->revision = EFI_LOADED_IMAGE_PROTOCOL_REVISION;
-  efiLoadedImageProtocol->system_table = &table;
-  efiLoadedImageProtocol->image_base = reinterpret_cast<void *>(image_base);
-  efiLoadedImageProtocol->image_size = virtual_size;
-  char *device_buf = nullptr;
-  /* fpsize is the size of the struct that EfiDevicePathProtocol stores the
-     dev_name. And dev_name will be converted to UTF-16, and ended by null
-     character. So the size is the length of dev_name plus one, and multiply
-     by 2 */
-  size_t fpsize = sizeof(EfiDevicePathProtocol) + 2 * (strlen(dev_name) + 1);
-  allocate_pool(EFI_MEMORY_TYPE_BOOT_SERVICES_DATA,
-		fpsize + sizeof(EfiDevicePathProtocol),
-		reinterpret_cast<void **>(&device_buf));
-  memset(device_buf, 0, fpsize + sizeof(EfiDevicePathProtocol));
-  struct EFI_DEVICE_PATH_FILE_PATH_PROTOCOL *fp = reinterpret_cast<struct EFI_DEVICE_PATH_FILE_PATH_PROTOCOL *>(device_buf);
-  struct EfiDevicePathProtocol *dp_end = reinterpret_cast<EfiDevicePathProtocol *>(device_buf + fpsize);
-  fp->dp.type = EFI_DEVICE_PATH_TYPE_MEDIA_DEVICE;
-  fp->dp.sub_type = EFI_DEVICE_PATH_SUB_TYPE_FILE_PATH;
-  fp->dp.length[0] = fpsize % 256;
-  fp->dp.length[1] = fpsize / 256;
-  utf8_to_utf16(reinterpret_cast<char16_t *>(&fp->str), dev_name, strlen(dev_name) + 1);
-  dp_end->type = EFI_DEVICE_PATH_TYPE_END;
-  dp_end->sub_type = EFI_DEVICE_PATH_SUB_TYPE_END;
-  dp_end->length[0] = sizeof(EfiDevicePathProtocol) % 256;
-  dp_end->length[1] = sizeof(EfiDevicePathProtocol) / 256;
-  efiLoadedImageProtocol->file_path = reinterpret_cast<EfiDevicePathProtocol *>(device_buf);
+EfiStatus setup_debug_support(EfiLoadedImageProtocol *loaded_image,
+			      EfiHandle image_handle) {
   return efi_core_new_debug_image_info_entry(EFI_DEBUG_IMAGE_INFO_TYPE_NORMAL,
-					     efiLoadedImageProtocol,
-					     image_base);
+					     loaded_image,
+					     image_handle);
 }
 
-void teardown_debug_support(char *image_base) {
+void teardown_debug_support(EfiHandle image_handle) {
   union EfiDebugImageInfo *table = efi_m_debug_info_table_header.efi_debug_image_info_table;
 
   for (uint32_t index = 0; index < efi_m_debug_info_table_header.table_size; index++) {
     if (table[index].normal_image &&
-	table[index].normal_image->image_handle == image_base) {
-      /* Found a match. Get device_buf and efiLoadedImageProtocol. */
-      EfiLoadedImageProtocol *efiLoadedImageProtocol = table[index].normal_image->loaded_image_protocol_instance;
-      char *device_buf = reinterpret_cast<char *>(efiLoadedImageProtocol->file_path);
-      /* Free resources */
-      efi_core_remove_debug_image_info_entry(image_base);
-      free_pool(device_buf);
-      free_pool(efiLoadedImageProtocol);
+	table[index].normal_image->image_handle == image_handle) {
+      /* Found a match. The loaded image protocol is the loader's to free. */
+      efi_core_remove_debug_image_info_entry(image_handle);
 
       if (efi_m_debug_info_table_header.table_size == 0) {
         free_pool(efi_m_debug_info_table_header.efi_debug_image_info_table);

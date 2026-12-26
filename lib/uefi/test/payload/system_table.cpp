@@ -110,6 +110,13 @@ void test_configuration_tables() {
     }
   }
   ASSERT_TRUE(loaded != nullptr);
+  // The entry points at the image's EFI_LOADED_IMAGE_PROTOCOL: the one that
+  // its handle has.
+  void *on_handle = nullptr;
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
+            bs()->handle_protocol(g_image, &EFI_LOADED_IMAGE_PROTOCOL_GUID,
+                                  &on_handle));
+  ASSERT_EQ(on_handle, loaded);
   ASSERT_EQ(&__ImageBase, loaded->image_base);
   ASSERT_TRUE(loaded->image_size >= image_size());
   ASSERT_EQ(g_st, loaded->system_table);
