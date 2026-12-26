@@ -34,15 +34,21 @@ static spin_lock_t lock = SPIN_LOCK_INITIAL_VALUE;
 
 static uint64_t ticks_per_ms;
 
-// next callback event time in 32.32 fixed point milliseconds
+// Fixed point format for PIT timekeeping: 44.20 milliseconds (~557 years range,
+// ~0.95 ns fractional resolution), keeping pit_current_time_hires() free of
+// 32-bit (~49.7 day) rollover.
+#define PIT_FP_SHIFT 20
+#define PIT_FP_MASK  ((1ULL << PIT_FP_SHIFT) - 1)
+
+// next callback event time in 44.20 fixed point milliseconds
 static uint64_t next_trigger_time;
 
 // if periodic, the delta to set to the next event. if oneshot, 0
 static uint64_t next_trigger_delta;
 
-// time in 32.32 fixed point milliseconds
+// time in 44.20 fixed point milliseconds
 static volatile uint64_t timer_current_time;
-// delta time per periodic tick in 32.32
+// delta time per periodic tick in 44.20
 static uint64_t timer_delta_time;
 
 #define INTERNAL_FREQ              1193182ULL
@@ -80,11 +86,12 @@ static uint64_t read_current_time(void) {
 }
 
 lk_time_t pit_current_time(void) {
-    return (lk_time_t)(read_current_time() >> 32);
+    return (lk_time_t)(read_current_time() >> PIT_FP_SHIFT);
 }
 
 lk_bigtime_t pit_current_time_hires(void) {
-    return (lk_bigtime_t)((read_current_time() >> 22) * 1000) >> 10;
+    const uint64_t t = read_current_time();
+    return ((t >> PIT_FP_SHIFT) * 1000ULL) + (((t & PIT_FP_MASK) * 1000ULL) >> PIT_FP_SHIFT);
 }
 
 static enum handler_return pit_timer_tick(void *arg) {
@@ -141,13 +148,14 @@ static void set_pit_frequency(uint32_t frequency) {
     uint16_t divisor = count & 0xffff;
 
     /*
-     * funky math that i don't feel like explaining. essentially 32.32 fixed
-     * point representation of the configured timer delta.
+     * 3685982306 / 2^42 == 1000 / 1193182 ms per PIT tick, so shifting right
+     * by (42 - PIT_FP_SHIFT) converts count ticks to 44.20 fixed point ms.
      */
-    timer_delta_time = (3685982306ULL * count) >> 10;
+    const uint shift = 42 - PIT_FP_SHIFT;
+    timer_delta_time = (3685982306ULL * count + (1ULL << (shift - 1))) >> shift;
 
-    LTRACEF("dt %#x.%08x\n", (uint32_t)(timer_delta_time >> 32),
-            (uint32_t)(timer_delta_time & 0xffffffff));
+    LTRACEF("dt %#" PRIx64 ".%05" PRIx64 "\n", timer_delta_time >> PIT_FP_SHIFT,
+            timer_delta_time & PIT_FP_MASK);
     LTRACEF("divisor %" PRIu16 "\n", divisor);
 
     /*
@@ -176,7 +184,7 @@ status_t pit_set_periodic_timer(platform_timer_callback callback, void *arg, lk_
     t_callback = callback;
     callback_arg = arg;
 
-    next_trigger_delta = (uint64_t)interval << 32;
+    next_trigger_delta = (uint64_t)interval << PIT_FP_SHIFT;
     next_trigger_time = timer_current_time + next_trigger_delta;
 
     unmask_interrupt(INT_PIT);
@@ -194,7 +202,7 @@ status_t pit_set_oneshot_timer(platform_timer_callback callback, void *arg, lk_t
     callback_arg = arg;
 
     next_trigger_delta = 0;
-    next_trigger_time = timer_current_time + ((uint64_t)interval << 32);
+    next_trigger_time = timer_current_time + ((uint64_t)interval << PIT_FP_SHIFT);
 
     unmask_interrupt(INT_PIT);
     spin_unlock_irqrestore(&lock, state);

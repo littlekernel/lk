@@ -663,27 +663,35 @@ static bool test_timer_cancel_past_due_newhead(void) {
     timer_t t1 = TIMER_INITIAL_VALUE(t1);
     timer_t t2 = TIMER_INITIAL_VALUE(t2);
 
-    /* Align to ~500us into a 1ms tick so that a 1ms oneshot hardware countdown
-     * expires ~500us after current_time() increments to t0 + 1. */
-    lk_time_t t0 = current_time();
-    while (current_time() == t0) {
-    }
-    t0 = current_time();
-    lk_bigtime_t hires0 = current_time_hires();
-    while (current_time_hires() - hires0 < 500) {
-    }
-
+    /* Arm t1 and t2 with interrupts off, then spin past their 1ms deadline
+     * before cancelling t1 so t2 is promoted to the head while already past
+     * due (delay == 0). Bound the spin so interrupt-driven clocks (e.g. PIT)
+     * that do not advance while interrupts are masked cannot hang. */
+    arch_interrupt_saved_state_t state = arch_interrupt_save();
     timer_set_oneshot(&t1, 1, timer_cancel_test_cb, &evt1);
     timer_set_oneshot(&t2, 1, timer_cancel_test_cb, &evt2);
 
-    /* Wait for current_time() to reach t1/t2's scheduled_time (t0 + 1) before
-     * the ~1ms hardware countdown initiated at t0 + 0.5ms finishes. */
-    while (current_time() == t0) {
+    const lk_bigtime_t start = current_time_hires();
+    lk_bigtime_t last = start;
+    int stuck = 0;
+    for (;;) {
+        const lk_bigtime_t cur = current_time_hires();
+        if (cur - start >= 2000) {
+            break;
+        }
+        if (cur == last) {
+            if (++stuck > 100000) {
+                break;
+            }
+        } else {
+            last = cur;
+            stuck = 0;
+        }
+        arch_spinloop_pause();
     }
 
-    /* Cancelling the head timer t1 now promotes t2 to the head with
-     * t2.scheduled_time <= current_time() (delay == 0). t2 must still fire. */
     timer_cancel(&t1);
+    arch_interrupt_restore(state);
 
     status_t err = event_wait_timeout(&evt2, 100);
     EXPECT_EQ(NO_ERROR, err, "second timer did not fire after cancelling head timer");

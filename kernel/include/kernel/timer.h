@@ -40,8 +40,9 @@ typedef struct timer {
     uint32_t magic;
     struct list_node node;
 
-    lk_time_t scheduled_time;
-    lk_time_t periodic_time;
+    // Deadline and period in microseconds (current_time_hires() timebase).
+    lk_bigtime_t scheduled_time;
+    lk_bigtime_t periodic_time;
 
     timer_callback callback;
     void *arg;

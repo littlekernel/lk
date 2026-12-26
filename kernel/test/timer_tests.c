@@ -6,7 +6,8 @@
  * https://opensource.org/licenses/MIT
  */
 
-/* Cross cpu tests for kernel/timer.c. They need a second cpu and skip without one.
+/* Tests for kernel/timer.c. The cross-cpu and stress tests need a second cpu and skip
+ * without one; the minimum-duration tests run on all targets.
  *
  * The stress tests run briefly under ut all. For longer runs on real hardware with more
  * cores, use the console command: timer_stress [seconds per test] [wait|sleep|poison|periodic]
@@ -878,7 +879,109 @@ static bool test_timer_stress_periodic_cancel(void) {
 #endif
 }
 
+static void align_into_ms(uint32_t offset_us) {
+    const lk_time_t ms0 = current_time();
+    while (current_time() == ms0) {
+        arch_spinloop_pause();
+    }
+    if (offset_us == 0) {
+        return;
+    }
+    const lk_bigtime_t edge = current_time_hires();
+    while (current_time_hires() - edge < offset_us) {
+        arch_spinloop_pause();
+    }
+}
+
+struct oneshot_record {
+    event_t done;
+    lk_bigtime_t fired_us;
+};
+
+static enum handler_return oneshot_record_cb(timer_t *t, lk_time_t now, void *arg) {
+    struct oneshot_record *r = arg;
+    r->fired_us = current_time_hires();
+    event_signal(&r->done, false);
+    return INT_RESCHEDULE;
+}
+
+static enum handler_return distractor_cb(timer_t *t, lk_time_t now, void *arg) {
+    return INT_NO_RESCHEDULE;
+}
+
+/* thread_sleep(delay) must never return earlier than delay milliseconds,
+ * regardless of the sub-millisecond phase at which it is called. */
+static bool test_thread_sleep_min_duration(void) {
+    BEGIN_TEST;
+
+    static const uint32_t offsets_us[] = { 0, 250, 500, 750, 900 };
+    static const lk_time_t delays_ms[] = { 1, 2, 5 };
+
+    for (size_t i = 0; i < countof(offsets_us); i++) {
+        for (size_t j = 0; j < countof(delays_ms); j++) {
+            align_into_ms(offsets_us[i]);
+            const lk_bigtime_t start_us = current_time_hires();
+            thread_sleep(delays_ms[j]);
+            const lk_bigtime_t elapsed_us = current_time_hires() - start_us;
+            const lk_bigtime_t min_us = (lk_bigtime_t)delays_ms[j] * 1000ULL;
+            ASSERT_GE(elapsed_us, min_us, "thread_sleep returned early");
+        }
+    }
+
+    END_TEST;
+}
+
+/* An unrelated 1ms periodic timer waking timer_tick() on the same CPU must not
+ * fire a queued oneshot timer or thread_sleep() before its microsecond deadline. */
+static bool test_timer_no_early_fire_with_distractor(void) {
+    BEGIN_TEST;
+
+    thread_t *self = get_current_thread();
+    const int old_pin = thread_pinned_cpu(self);
+    thread_set_pinned_cpu(self, 0);
+
+    timer_t distractor = TIMER_INITIAL_VALUE(distractor);
+    timer_set_periodic(&distractor, 1, distractor_cb, NULL);
+
+    static const uint32_t offsets_us[] = { 300, 600, 850 };
+    const lk_time_t delay_ms = 5;
+    const lk_bigtime_t min_us = (lk_bigtime_t)delay_ms * 1000ULL;
+
+    for (size_t i = 0; i < countof(offsets_us); i++) {
+        align_into_ms(offsets_us[i]);
+        const lk_bigtime_t sleep_start = current_time_hires();
+        thread_sleep(delay_ms);
+        const lk_bigtime_t sleep_elapsed = current_time_hires() - sleep_start;
+        EXPECT_GE(sleep_elapsed, min_us, "thread_sleep woke early under distractor");
+
+        align_into_ms(offsets_us[i]);
+        struct oneshot_record rec = {};
+        event_init(&rec.done, false, 0);
+        timer_t target = TIMER_INITIAL_VALUE(target);
+
+        const lk_bigtime_t start_us = current_time_hires();
+        timer_set_oneshot(&target, delay_ms, oneshot_record_cb, &rec);
+        const status_t err = event_wait_timeout(&rec.done, 1000);
+        timer_cancel(&target);
+        event_destroy(&rec.done);
+
+        EXPECT_EQ(NO_ERROR, err, "oneshot timer did not fire");
+        if (err == NO_ERROR) {
+            EXPECT_GE(rec.fired_us, start_us, "fired_us earlier than start_us");
+            EXPECT_GE(rec.fired_us - start_us, min_us,
+                      "oneshot timer fired early under distractor");
+        }
+    }
+
+    timer_cancel(&distractor);
+    thread_set_pinned_cpu(self, old_pin);
+
+    END_TEST;
+}
+
 BEGIN_TEST_CASE(timer_tests)
+RUN_TEST(test_thread_sleep_min_duration);
+RUN_TEST(test_timer_no_early_fire_with_distractor);
 RUN_TEST(test_timer_cancel_waits_for_callback);
 RUN_TEST(test_timer_trylock_or_cancel);
 RUN_TEST(test_timer_stress_timed_waits);
