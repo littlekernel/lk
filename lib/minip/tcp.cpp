@@ -2272,6 +2272,14 @@ out:
     return err;
 }
 
+void tcp_socket_ref(tcp_socket_t *socket) {
+    inc_socket_ref(socket);
+}
+
+void tcp_socket_unref(tcp_socket_t *socket) {
+    dec_socket_ref(socket);
+}
+
 void tcp_get_socket_stats(tcp_socket_t *s, tcp_socket_stats_t *out) {
     DEBUG_ASSERT(s);
     DEBUG_ASSERT(out);

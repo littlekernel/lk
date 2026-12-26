@@ -300,6 +300,26 @@ static bool write_timeout(void) {
     END_TEST;
 }
 
+/* A referenced socket outlives its close, for a thread that has yet to notice. The refused
+ * connection leaves it in CLOSED, where tcp_close() drops the stack's own reference at once. */
+static bool ref_across_close(void) {
+    BEGIN_TEST;
+
+    tcp_socket_t *sock = NULL;
+    EXPECT_LT(tcp_connect(&sock, IPV4(127, 0, 0, 1), TCP_TEST_PORT_BASE + 15), 0, "refused");
+    ASSERT_NONNULL(sock, "");
+
+    tcp_socket_ref(sock);
+    EXPECT_EQ(NO_ERROR, tcp_close(sock), "");
+
+    uint8_t b = 0;
+    EXPECT_EQ(ERR_CHANNEL_CLOSED, tcp_read(sock, &b, 1), "");
+    EXPECT_EQ(ERR_CHANNEL_CLOSED, tcp_write(sock, &b, 1), "");
+    tcp_socket_unref(sock);
+
+    END_TEST;
+}
+
 static bool accept_timeout(void) {
     BEGIN_TEST;
 
@@ -895,6 +915,7 @@ RUN_TEST(loopback_echo_large)
 RUN_TEST(loopback_small_writes)
 RUN_TEST(remote_close)
 RUN_TEST(write_timeout)
+RUN_TEST(ref_across_close)
 RUN_TEST(accept_timeout)
 RUN_TEST(duplicate_listen)
 RUN_TEST(syn_retransmit)
