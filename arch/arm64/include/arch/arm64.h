@@ -104,6 +104,11 @@ void arm64_user_exception_unhandled(struct arm64_iframe_long *iframe, uint32_t e
 /* Local per-cpu cache flush routines.
  * These routines clean or invalidate the cache from the point of view
  * of a single cpu to the point of coherence.
+ *
+ * Callers must disable interrupts (or otherwise prevent CPU migration):
+ * CSSELR_EL1 is per-CPU and is not saved across context switches, so
+ * migrating between writing CSSELR_EL1 and reading CCSIDR_EL1 can read
+ * the wrong cache geometry.
  */
 void arm64_local_invalidate_cache_all(void);
 void arm64_local_clean_invalidate_cache_all(void);
