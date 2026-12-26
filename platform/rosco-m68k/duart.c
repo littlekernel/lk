@@ -28,12 +28,12 @@
 #define TICK_HZ (100U)
 #define TICK_MS (1000U / TICK_HZ)
 STATIC_ASSERT(TICK_HZ * TICK_MS == 1000U);
-static volatile uint32_t ticks;
+static volatile uint64_t ticks;
 
 // periodic timer callback stuff
 static platform_timer_callback t_callback;
 static void *t_arg;
-static lk_time_t t_next_periodic_tick;
+static uint64_t t_next_periodic_tick;
 static lk_time_t t_periodic_interval;
 
 // uart stuff
@@ -135,12 +135,20 @@ void duart_init(void) {
     write_reg(DUART_REG_IMR_W, cached_imr);
 }
 
+static uint64_t read_ticks(void) {
+    uint64_t t;
+    do {
+        t = ticks;
+    } while (ticks != t);
+    return t;
+}
+
 status_t platform_set_periodic_timer(platform_timer_callback callback, void *arg, lk_time_t interval) {
     LTRACEF("cb %p, arg %p, interval %u\n", callback, arg, interval);
     t_callback = callback;
     t_arg = arg;
     t_periodic_interval = interval;
-    t_next_periodic_tick = current_time() + interval;
+    t_next_periodic_tick = read_ticks() + interval;
 
     return NO_ERROR;
 }
@@ -160,9 +168,9 @@ enum handler_return duart_irq(void) {
 
         // call back the registered timer
         if (likely(t_callback)) {
-            lk_time_t now = current_time();
+            uint64_t now = ticks;
             if (unlikely(now >= t_next_periodic_tick)) {
-                ret = t_callback(t_arg, now);
+                ret = t_callback(t_arg, (lk_time_t)now);
                 t_next_periodic_tick += t_periodic_interval;
             }
         }
@@ -231,11 +239,11 @@ int platform_pgetc(char *c, bool wait) {
 
 lk_bigtime_t current_time_hires(void) {
     // TODO: look at the current countdown registers
-    return ticks * 1000ULL;
+    return read_ticks() * 1000ULL;
 }
 
 lk_time_t current_time(void) {
-    return ticks;
+    return (lk_time_t)read_ticks();
 }
 
 void target_set_debug_led(unsigned int led, bool on) {
