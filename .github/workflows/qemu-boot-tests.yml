@@ -31,7 +31,9 @@ concurrency:
 
 jobs:
   qemu-boot-test:
-    runs-on: ubuntu-24.04
+    # The emulator of 24.04 has no Svvptc to turn off for riscv64-nosvvptc, and
+    # comes without the riscv32 OpenSBI that riscv32-sv32 boots through.
+    runs-on: ubuntu-26.04
     # A hang detector, several times what the slowest of these jobs takes.
     # Without it a job that hangs keeps its runner for six hours.
     timeout-minutes: 20
@@ -51,10 +53,17 @@ jobs:
           - arm-m55
           - m68k
           - riscv32
+          - riscv32-sv32
           - riscv64
+          - riscv64-nosvvptc
+          - riscv64-sv39
           - x86
-          - x86-64
+          - x86-i440fx
           - x86-legacy
+          - x86-64
+          - x86-64-i440fx
+          - x86-64-uefi
+          - x86-64-xapic
         toolchain-ver: [15.2.0]
 
     env:
@@ -75,14 +84,24 @@ jobs:
       uses: actions/checkout@v6
 
     # Install the emulator for this architecture. qemu-system-misc has the
-    # riscv and m68k ones.
+    # m68k one. OpenSBI comes with the riscv ones.
     - name: install qemu
       uses: ./.github/actions/apt-install
       with:
         packages: >-
           ${{ startsWith(matrix.arch, 'arm') && 'qemu-system-arm' ||
           startsWith(matrix.arch, 'x86') && 'qemu-system-x86' ||
+          startsWith(matrix.arch, 'riscv') && 'qemu-system-riscv' ||
           'qemu-system-misc' }}
+
+    # The firmware x86-64-uefi boots through, and the EFI shell that hands the
+    # kernel its command line. On their own, so that the job finds the
+    # emulator in the same cache as the other x86 ones.
+    - name: install ovmf
+      if: matrix.arch == 'x86-64-uefi'
+      uses: ./.github/actions/apt-install
+      with:
+        packages: ovmf efi-shell-x64
 
     # compute the toolchain prefix this project will need
     - name: compute toolchain
@@ -92,10 +111,10 @@ jobs:
             arm|arm-m*) TOOLCHAIN_PREFIX="arm-eabi-" ;;
             arm64|arm64-*) TOOLCHAIN_PREFIX="aarch64-elf-" ;;
             m68k) TOOLCHAIN_PREFIX="m68k-elf-" ;;
-            riscv32) TOOLCHAIN_PREFIX="riscv32-elf-" ;;
-            riscv64) TOOLCHAIN_PREFIX="riscv64-elf-" ;;
-            x86|x86-legacy) TOOLCHAIN_PREFIX="i386-elf-" ;;
-            x86-64) TOOLCHAIN_PREFIX="x86_64-elf-" ;;
+            riscv32|riscv32-*) TOOLCHAIN_PREFIX="riscv32-elf-" ;;
+            riscv64|riscv64-*) TOOLCHAIN_PREFIX="riscv64-elf-" ;;
+            x86|x86-i440fx|x86-legacy) TOOLCHAIN_PREFIX="i386-elf-" ;;
+            x86-64|x86-64-*) TOOLCHAIN_PREFIX="x86_64-elf-" ;;
             *) echo "Unknown architecture: ${{ matrix.arch }}" && exit 1 ;;
         esac
         echo "TOOLCHAIN_PREFIX=${TOOLCHAIN_PREFIX}" >> $GITHUB_ENV
