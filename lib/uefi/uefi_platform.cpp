@@ -392,7 +392,7 @@ EfiStatus boot_control_get_slot_info(struct GblEfiBootControlProtocol* self,
     return EFI_STATUS_INVALID_PARAMETER;
   }
   if (index > 0) {
-    return EFI_STATUS_NOT_FOUND;
+    return EFI_STATUS_INVALID_PARAMETER;
   }
   info->suffix = 'a';
   info->unbootable_reason = GBL_EFI_UNBOOTABLE_REASON_UNKNOWN_REASON;
@@ -409,6 +409,9 @@ EfiStatus boot_control_get_current_slot(struct GblEfiBootControlProtocol* self,
 
 EfiStatus boot_control_set_active_slot(struct GblEfiBootControlProtocol* self,
                                        uint8_t index) {
+  if (index > 0) {
+    return EFI_STATUS_INVALID_PARAMETER;
+  }
   return EFI_STATUS_UNSUPPORTED;
 }
 
@@ -423,6 +426,9 @@ EfiStatus boot_control_get_one_shot_boot_mode(
 
 EfiStatus boot_control_handle_loaded_os(struct GblEfiBootControlProtocol* self,
                                         const GblEfiLoadedOs* os) {
+  if (os == nullptr) {
+    return EFI_STATUS_INVALID_PARAMETER;
+  }
   return EFI_STATUS_SUCCESS;
 }
 
