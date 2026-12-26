@@ -11,7 +11,7 @@ on the command line shell, or at boot via the `lk.autorun` kernel command line v
 Each lives next to the code it exercises, in a `test/` submodule:
 
 - `kernel/test/` covers the thread, mutex, semaphore, event and port primitives, cross cpu
-  timer cancellation, plus the platform clock invariants.
+  timer cancellation and event clearing, plus the platform clock invariants.
 - `arch/test/` covers MMU and FPU context switching.
 - `arch/arm/arm-m` is covered by the `platform/mps2` targets, which run the suite on a
   Cortex-M3, M4, M7, M33 and M55 under QEMU. The other cortex-m projects in the tree are

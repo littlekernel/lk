@@ -174,6 +174,14 @@ int event_signal(event_t *e, bool reschedule) {
  * functions will once again need to wait until the event object
  * is signaled.
  *
+ * Clear the event first and then look for work. A signaler that adds work and
+ * finds the event still signaled does nothing more, so its work must be visible
+ * to a look that follows the clear. The thread lock provides that: both sides
+ * take it, so either the signaler sees the event cleared, or the caller sees
+ * everything the signaler wrote before event_signal().
+ *
+ * May be called from interrupt context.
+ *
  * @param e  Event object
  *
  * @return  Returns NO_ERROR on success.
@@ -181,7 +189,11 @@ int event_signal(event_t *e, bool reschedule) {
 status_t event_unsignal(event_t *e) {
     DEBUG_ASSERT(e->magic == EVENT_MAGIC);
 
+    THREAD_LOCK(state);
+
     atomic_store_explicit(&e->signaled, 0, memory_order_relaxed);
+
+    THREAD_UNLOCK(state);
 
     return NO_ERROR;
 }
