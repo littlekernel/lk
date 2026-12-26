@@ -18,6 +18,7 @@
 #include "uefi/uefi.h"
 
 #include <lib/bio.h>
+#include <lib/cksum.h>
 #include <lib/fs.h>
 #include <lib/heap.h>
 #include <lk/console_cmd.h>
@@ -59,6 +60,10 @@ namespace {
 
 constexpr auto EFI_SYSTEM_TABLE_SIGNATURE =
     static_cast<u64>(0x5453595320494249ULL);
+constexpr auto EFI_BOOT_SERVICES_SIGNATURE =
+    static_cast<u64>(0x56524553544f4f42ULL);
+constexpr auto EFI_RUNTIME_SERVICES_SIGNATURE =
+    static_cast<u64>(0x56524553544e5552ULL);
 
 using EfiEntry = int (*)(void *, struct EfiSystemTable *);
 
@@ -244,6 +249,16 @@ int validate_section_header(const IMAGE_FILE_HEADER *file_header,
   return ERR_BAD_STATE;
 }
 
+// Completes the header that a table of `size` bytes starts with. The CRC is
+// that of the whole table, taken with the CRC field as zero, so this comes
+// after the last change to the table.
+void finish_table_header(EfiTableHeader *header, uint32_t size) {
+  header->header_size = size;
+  header->crc32 = 0;
+  header->crc32 = static_cast<uint32_t>(
+      crc32(0, reinterpret_cast<const unsigned char *>(header), size));
+}
+
 int load_sections_and_execute(ImageReader *reader,
                               const IMAGE_NT_HEADERS64 *pe_header,
                               const uint8_t *headers, size_t header_bytes) {
@@ -335,6 +350,10 @@ int load_sections_and_execute(ImageReader *reader,
   table.boot_services = &boot_service;
   table.header.signature = EFI_SYSTEM_TABLE_SIGNATURE;
   table.header.revision = 2 << 16;
+  boot_service.hdr.signature = EFI_BOOT_SERVICES_SIGNATURE;
+  boot_service.hdr.revision = table.header.revision;
+  runtime_service.hdr.signature = EFI_RUNTIME_SERVICES_SIGNATURE;
+  runtime_service.hdr.revision = table.header.revision;
   EfiSimpleTextOutputProtocol console_out = get_text_output_protocol();
   table.con_out = &console_out;
   auto configuration_table =
@@ -376,6 +395,9 @@ int load_sections_and_execute(ImageReader *reader,
     printf("UEFI stack %p is not 16-byte aligned\n", stack);
     return ERR_INVALID_ARGS;
   }
+  finish_table_header(&boot_service.hdr, sizeof(boot_service));
+  finish_table_header(&runtime_service.hdr, sizeof(runtime_service));
+  finish_table_header(&table.header, sizeof(table));
   LTRACEF("Calling kernel with stack [%p, %p]\n", stack, stack + kStackSize - 1);
   int ret = static_cast<int>(
       call_with_stack(stack + kStackSize, entry, image_base, &table));
