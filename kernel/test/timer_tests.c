@@ -6,7 +6,8 @@
  * https://opensource.org/licenses/MIT
  */
 
-/* Cross cpu tests for kernel/timer.c. They need a second cpu and skip without one.
+/* Tests for kernel/timer.c. The cross-cpu and stress tests need a second cpu and skip
+ * without one; the minimum-duration test runs on all targets.
  *
  * The stress tests run briefly under ut all. For longer runs on real hardware with more
  * cores, use the console command: timer_stress [seconds per test] [wait|sleep|poison|periodic]
@@ -878,7 +879,50 @@ static bool test_timer_stress_periodic_cancel(void) {
 #endif
 }
 
+static enum handler_return distractor_cb(timer_t *t, lk_time_t now, void *arg) {
+    return INT_NO_RESCHEDULE;
+}
+
+/* thread_sleep() must not wake before its requested millisecond delay, even
+ * across sub-millisecond phases while an unrelated 1ms periodic timer fires
+ * on the same CPU. */
+static bool test_timer_min_duration(void) {
+    BEGIN_TEST;
+
+#if WITH_SMP
+    thread_t *self = get_current_thread();
+    const int old_pin = thread_pinned_cpu(self);
+    thread_set_pinned_cpu(self, arch_curr_cpu_num());
+#endif
+
+    timer_t distractor;
+    timer_initialize(&distractor);
+    timer_set_periodic(&distractor, 1, distractor_cb, NULL);
+
+    bool ok = true;
+    for (uint i = 0; i < 4; i++) {
+        spin(i * 300);
+
+        const lk_bigtime_t start_us = current_time_hires();
+        thread_sleep(5);
+        if (current_time_hires() - start_us < 5000) {
+            ok = false;
+            break;
+        }
+    }
+
+    timer_cancel(&distractor);
+#if WITH_SMP
+    thread_set_pinned_cpu(self, old_pin);
+#endif
+
+    ASSERT_TRUE(ok, "timer fired early");
+
+    END_TEST;
+}
+
 BEGIN_TEST_CASE(timer_tests)
+RUN_TEST(test_timer_min_duration);
 RUN_TEST(test_timer_cancel_waits_for_callback);
 RUN_TEST(test_timer_trylock_or_cancel);
 RUN_TEST(test_timer_stress_timed_waits);
