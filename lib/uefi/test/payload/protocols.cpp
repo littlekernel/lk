@@ -38,9 +38,16 @@ void test_protocols() {
     };
     auto *loaded = static_cast<const EfiLoadedImageProtocol *>(opened);
     ASSERT_EQ(&__ImageBase, loaded->image_base);
-    KNOWN_GAP_EQ(EFI_LOADED_IMAGE_PROTOCOL_REVISION, loaded->revision);
-    KNOWN_GAP_EQ(g_st, loaded->system_table);
-    KNOWN_GAP(loaded->image_size >= image_size());
+    ASSERT_EQ(EFI_LOADED_IMAGE_PROTOCOL_REVISION, loaded->revision);
+    ASSERT_EQ(g_st, loaded->system_table);
+    ASSERT_TRUE(loaded->image_size >= image_size());
+
+    // A handle has one interface for a protocol, whichever service is asked
+    // for it.
+    void *handled = nullptr;
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              bs()->handle_protocol(g_image, image_guid, &handled));
+    ASSERT_EQ(opened, handled);
   }
 
   ASSERT_EQ(EFI_STATUS_UNSUPPORTED,

@@ -240,23 +240,107 @@ bool timestamp_protocol() {
   END_TEST;
 }
 
+// An image that is loaded has one EFI_LOADED_IMAGE_PROTOCOL, which
+// OpenProtocol() and HandleProtocol() both give out for its handle.
 bool loaded_image_protocol() {
   BEGIN_TEST;
   setup_heap();
   DEFER { reset_heap(); };
   const EfiBootService services = boot_services();
-  // The handle of an image is the address it is loaded at.
-  const EfiHandle image = &services;
-  const void *intf = nullptr;
+  const EfiGuid *guid = &EFI_LOADED_IMAGE_PROTOCOL_GUID;
+  // Stands in for the image, of which only the address is used.
+  const void *image_base = &services;
+  constexpr uint64_t kImageSize = 0x3000;
+  EfiSystemTable table{};
+  LoadedImage *image =
+      create_loaded_image(&table, image_base, kImageSize, "uefi-test");
+  ASSERT_NONNULL(image);
+  DEFER { destroy_loaded_image(image); };
+  const EfiLoadedImageProtocol *loaded_image = &image->protocol;
+  ASSERT_EQ(EFI_LOADED_IMAGE_PROTOCOL_REVISION, loaded_image->revision);
+  ASSERT_NULL(loaded_image->parent_handle);
+  ASSERT_TRUE(loaded_image->system_table == &table);
+  ASSERT_TRUE(loaded_image->image_base == image_base);
+  ASSERT_EQ(kImageSize, loaded_image->image_size);
+
+  // The path a debugger names the image by: a file path node with the name
+  // in it as UTF-16, and the node that ends a path.
+  constexpr uint8_t kMediaSubTypeFilePath = 0x04;
+  const char16_t name[] = u"uefi-test";
+  const EfiDevicePathProtocol *node = loaded_image->file_path;
+  ASSERT_NONNULL(node);
+  ASSERT_EQ(EFI_DEVICE_PATH_TYPE_MEDIA_DEVICE_PATH, node->type);
+  ASSERT_EQ(kMediaSubTypeFilePath, node->sub_type);
+  const size_t node_size = node->length[0] + 256 * node->length[1];
+  ASSERT_EQ(sizeof(*node) + sizeof(name), node_size);
+  ASSERT_BYTES_EQ(reinterpret_cast<const uint8_t *>(name),
+                  reinterpret_cast<const uint8_t *>(node + 1), sizeof(name));
+  const auto *end = reinterpret_cast<const EfiDevicePathProtocol *>(
+      reinterpret_cast<const uint8_t *>(node) + node_size);
+  ASSERT_EQ(EFI_DEVICE_PATH_TYPE_END_OF_HARDWARE_DEVICE_PATH, end->type);
+  ASSERT_EQ(EFI_END_OF_HARDWARE_DEVICE_PATH_SUB_TYPE_END_ENTIRE_DEVICE_PATH,
+            end->sub_type);
+  ASSERT_EQ(sizeof(*end), end->length[0] + 256u * end->length[1]);
+
+  // The handle of the image is its LoadedImage.
+  const EfiHandle handle = image;
+  const void *opened = nullptr;
   ASSERT_EQ(EFI_STATUS_SUCCESS,
-            services.open_protocol(image, &EFI_LOADED_IMAGE_PROTOCOL_GUID,
-                                   &intf, nullptr, nullptr, 0));
-  const auto *loaded_image = static_cast<const EfiLoadedImageProtocol *>(intf);
-  ASSERT_TRUE(loaded_image->image_base == image);
-  ASSERT_TRUE(loaded_image->parent_handle == image);
+            services.open_protocol(handle, guid, &opened, nullptr, nullptr, 0));
+  ASSERT_TRUE(opened == loaded_image);
+  void *handled = nullptr;
   ASSERT_EQ(EFI_STATUS_SUCCESS,
-            services.close_protocol(image, &EFI_LOADED_IMAGE_PROTOCOL_GUID,
-                                    nullptr, nullptr));
+            services.handle_protocol(handle, guid, &handled));
+  ASSERT_TRUE(handled == loaded_image);
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
+            services.close_protocol(handle, guid, nullptr, nullptr));
+  // No other handle is an image.
+  ASSERT_EQ(EFI_STATUS_UNSUPPORTED,
+            services.open_protocol(kAnyHandle, guid, &opened, nullptr,
+                                   nullptr, 0));
+  ASSERT_EQ(EFI_STATUS_UNSUPPORTED,
+            services.handle_protocol(kAnyHandle, guid, &handled));
+  END_TEST;
+}
+
+// Images that are loaded side by side each have a handle and a protocol of
+// their own, and a handle is good for as long as its image stays.
+bool loaded_images_by_handle() {
+  BEGIN_TEST;
+  setup_heap();
+  DEFER { reset_heap(); };
+  const EfiBootService services = boot_services();
+  const EfiGuid *guid = &EFI_LOADED_IMAGE_PROTOCOL_GUID;
+  // Stand-ins for the images, of which only the addresses are used.
+  const char images[2] = {};
+  EfiSystemTable table{};
+  LoadedImage *staying =
+      create_loaded_image(&table, &images[0], PAGE_SIZE, "staying");
+  ASSERT_NONNULL(staying);
+  DEFER { destroy_loaded_image(staying); };
+  const void *opened = nullptr;
+  EfiHandle left = nullptr;
+  {
+    LoadedImage *leaving =
+        create_loaded_image(&table, &images[1], PAGE_SIZE, "leaving");
+    ASSERT_NONNULL(leaving);
+    DEFER { destroy_loaded_image(leaving); };
+    left = leaving;
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              services.open_protocol(staying, guid, &opened, nullptr,
+                                     nullptr, 0));
+    ASSERT_TRUE(opened == &staying->protocol);
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              services.open_protocol(leaving, guid, &opened, nullptr,
+                                     nullptr, 0));
+    ASSERT_TRUE(opened == &leaving->protocol);
+  }
+  ASSERT_EQ(EFI_STATUS_UNSUPPORTED,
+            services.open_protocol(left, guid, &opened, nullptr, nullptr, 0));
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
+            services.open_protocol(staying, guid, &opened, nullptr, nullptr,
+                                   0));
+  ASSERT_TRUE(opened == &staying->protocol);
   END_TEST;
 }
 
@@ -403,6 +487,7 @@ RUN_TEST(dt_fixup_protocol)
 RUN_TEST(os_configuration_protocol)
 RUN_TEST(timestamp_protocol)
 RUN_TEST(loaded_image_protocol)
+RUN_TEST(loaded_images_by_handle)
 RUN_TEST(device_path_protocol)
 RUN_TEST(block_io_protocol)
 RUN_TEST(block_io2_protocol)

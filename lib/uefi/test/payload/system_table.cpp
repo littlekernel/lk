@@ -57,20 +57,22 @@ constexpr uint32_t kDebugImageInfoTypeNormal = 1;
 void test_system_table() {
   ASSERT_EQ(kSystemTableSignature, g_st->header.signature);
   ASSERT_TRUE(g_st->header.revision >= (2u << 16));
-  KNOWN_GAP(header_is_valid(g_st->header, kSystemTableSignature,
-                            sizeof(EfiSystemTable)));
+  ASSERT_TRUE(header_is_valid(g_st->header, kSystemTableSignature,
+                              sizeof(EfiSystemTable)));
 
   ASSERT_TRUE(g_st->firmware_vendor != nullptr);
   ASSERT_TRUE(g_st->firmware_vendor[0] != 0);
   ASSERT_TRUE(g_st->con_out != nullptr);
 
   ASSERT_TRUE(bs() != nullptr);
-  KNOWN_GAP(header_is_valid(bs()->hdr, kBootServicesSignature,
-                            sizeof(EfiBootService)));
+  ASSERT_TRUE(bs()->hdr.revision >= (2u << 16));
+  ASSERT_TRUE(header_is_valid(bs()->hdr, kBootServicesSignature,
+                              sizeof(EfiBootService)));
 
   ASSERT_TRUE(rt() != nullptr);
-  KNOWN_GAP(header_is_valid(rt()->hdr, kRuntimeServicesSignature,
-                            sizeof(EfiRuntimeService)));
+  ASSERT_TRUE(rt()->hdr.revision >= (2u << 16));
+  ASSERT_TRUE(header_is_valid(rt()->hdr, kRuntimeServicesSignature,
+                              sizeof(EfiRuntimeService)));
 }
 
 void test_configuration_tables() {
@@ -108,6 +110,13 @@ void test_configuration_tables() {
     }
   }
   ASSERT_TRUE(loaded != nullptr);
+  // The entry points at the image's EFI_LOADED_IMAGE_PROTOCOL: the one that
+  // its handle has.
+  void *on_handle = nullptr;
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
+            bs()->handle_protocol(g_image, &EFI_LOADED_IMAGE_PROTOCOL_GUID,
+                                  &on_handle));
+  ASSERT_EQ(on_handle, loaded);
   ASSERT_EQ(&__ImageBase, loaded->image_base);
   ASSERT_TRUE(loaded->image_size >= image_size());
   ASSERT_EQ(g_st, loaded->system_table);

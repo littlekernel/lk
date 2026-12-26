@@ -18,9 +18,11 @@
 
 #include <algorithm>
 #include <endian.h>
+#include <kernel/mutex.h>
 #include <limits.h>
 #include <lib/cksum.h>
 #include <lk/compiler.h>
+#include <lk/list.h>
 #include <lk/trace.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,6 +35,7 @@
 #include <uefi/protocols/loaded_image_protocol.h>
 #include <uefi/types.h>
 
+#include "charset.h"
 #include "events.h"
 #include "io_stack.h"
 #include "memory_protocols.h"
@@ -82,8 +85,6 @@ const char *fmt_guid(const EfiGuid *protocol, char *buf, size_t buf_size) {
   return buf;
 }
 
-EfiStatus unload(EfiHandle handle) { return EFI_STATUS_SUCCESS; }
-
 // A protocol with one interface for the whole system has a single handle: its
 // row in the table.
 EfiHandle singleton_protocol_handle(const EfiGuid *protocol) {
@@ -101,22 +102,11 @@ EfiStatus handle_protocol(EfiHandle handle, const EfiGuid *protocol,
           intf);
 
   if (guid_eq(protocol, EFI_LOADED_IMAGE_PROTOCOL_GUID)) {
-    const auto loaded_image = static_cast<EfiLoadedImageProtocol *>(
-        uefi_malloc(sizeof(EfiLoadedImageProtocol)));
-    if (!loaded_image) {
-      return EFI_STATUS_OUT_OF_RESOURCES;
-    }
-    *loaded_image = {};
-    loaded_image->revision = EFI_LOADED_IMAGE_PROTOCOL_REVISION;
-    loaded_image->parent_handle = nullptr;
-    loaded_image->system_table = nullptr;
-    loaded_image->load_options_size = 0;
-    loaded_image->load_options = nullptr;
-    loaded_image->unload = unload;
-    loaded_image->image_base = handle;
-
-    *intf = loaded_image;
-    return EFI_STATUS_SUCCESS;
+    // HandleProtocol() is OpenProtocol() without an agent, so that the two
+    // give out the same interface.
+    return open_protocol(handle, protocol, const_cast<const void **>(intf),
+                         nullptr, nullptr,
+                         EFI_OPEN_PROTOCOL_ATTRIBUTE_BY_HANDLE_PROTOCOL);
   } else if (guid_eq(protocol, LINUX_EFI_LOADED_IMAGE_FIXED_GUID)) {
     return EFI_STATUS_UNSUPPORTED;
   }
@@ -261,17 +251,21 @@ void restore_tpl(EfiTpl old_tpl) {
   LTRACEF("%zu\n", old_tpl);
 }
 
+// Every image, from create_loaded_image() to destroy_loaded_image(). It
+// tells the handle of an image from any other handle.
+list_node loaded_images = LIST_INITIAL_VALUE(loaded_images);
+Mutex loaded_images_mutex;
+
 EfiStatus open_loaded_image(EfiHandle handle, const void **intf) {
-  auto interface = reinterpret_cast<EfiLoadedImageProtocol *>(
-      uefi_malloc(sizeof(EfiLoadedImageProtocol)));
-  if (interface == nullptr) {
-    return EFI_STATUS_OUT_OF_RESOURCES;
+  AutoLock lock{&loaded_images_mutex};
+  LoadedImage *image;
+  list_for_every_entry(&loaded_images, image, LoadedImage, node) {
+    if (image == handle) {
+      *intf = &image->protocol;
+      return EFI_STATUS_SUCCESS;
+    }
   }
-  memset(interface, 0, sizeof(*interface));
-  interface->parent_handle = handle;
-  interface->image_base = handle;
-  *intf = interface;
-  return EFI_STATUS_SUCCESS;
+  return EFI_STATUS_UNSUPPORTED;
 }
 
 EfiStatus open_protocol(EfiHandle handle, const EfiGuid *protocol, const void **intf,
@@ -384,6 +378,56 @@ EfiStatus stop_timers_and_exit_boot_services(EfiHandle image_handle,
 }
 
 } // namespace
+
+LoadedImage *create_loaded_image(EfiSystemTable *system_table,
+                                 const void *image_base, size_t image_size,
+                                 const char *name) {
+  // The file path is what a debugger shows for the image: a file path node
+  // with `name` in it, as UTF-16 with its terminator, and the node that ends
+  // a path. It goes behind the protocol.
+  constexpr uint8_t kMediaSubTypeFilePath = 0x04;
+  const size_t name_chars = strlen(name) + 1;
+  const size_t node_size =
+      sizeof(EfiDevicePathProtocol) + name_chars * sizeof(char16_t);
+  const size_t size =
+      sizeof(LoadedImage) + node_size + sizeof(EfiDevicePathProtocol);
+  void *buf = nullptr;
+  if (allocate_pool(EFI_MEMORY_TYPE_BOOT_SERVICES_DATA, size, &buf) !=
+      EFI_STATUS_SUCCESS) {
+    return nullptr;
+  }
+  memset(buf, 0, size);
+  auto *image = static_cast<LoadedImage *>(buf);
+  auto *file_path = reinterpret_cast<EfiDevicePathProtocol *>(image + 1);
+  auto *end = reinterpret_cast<EfiDevicePathProtocol *>(
+      reinterpret_cast<char *>(file_path) + node_size);
+  file_path->type = EFI_DEVICE_PATH_TYPE_MEDIA_DEVICE_PATH;
+  file_path->sub_type = kMediaSubTypeFilePath;
+  file_path->length[0] = node_size % 256;
+  file_path->length[1] = node_size / 256;
+  utf8_to_utf16(reinterpret_cast<char16_t *>(file_path + 1), name, name_chars);
+  end->type = EFI_DEVICE_PATH_TYPE_END_OF_HARDWARE_DEVICE_PATH;
+  end->sub_type =
+      EFI_END_OF_HARDWARE_DEVICE_PATH_SUB_TYPE_END_ENTIRE_DEVICE_PATH;
+  end->length[0] = sizeof(EfiDevicePathProtocol);
+
+  image->protocol.revision = EFI_LOADED_IMAGE_PROTOCOL_REVISION;
+  image->protocol.system_table = system_table;
+  image->protocol.file_path = file_path;
+  image->protocol.image_base = image_base;
+  image->protocol.image_size = image_size;
+  AutoLock lock{&loaded_images_mutex};
+  list_add_tail(&loaded_images, &image->node);
+  return image;
+}
+
+void destroy_loaded_image(LoadedImage *image) {
+  {
+    AutoLock lock{&loaded_images_mutex};
+    list_delete(&image->node);
+  }
+  free_pool(image);
+}
 
 UEFI_DEFAULT_PROTOCOL(EFI_LOADED_IMAGE_PROTOCOL_GUID, .open = open_loaded_image,
                       .close = uefi_close_nothing);

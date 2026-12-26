@@ -87,23 +87,19 @@ void test_gbl_boot_control() {
   }
   ASSERT_TRUE(found_current);
 
-  // Spec: invalid slot index returns EFI_INVALID_PARAMETER. Default lib/uefi
-  // returns EFI_NOT_FOUND.
+  // Spec: invalid slot index returns EFI_INVALID_PARAMETER.
   if (slot_count < UINT8_MAX) {
     GblEfiSlotInfo oob = {};
-    const EfiStatus oob_status =
-        boot_control->get_slot_info(boot_control, slot_count, &oob);
-    ASSERT_TRUE(oob_status != EFI_STATUS_SUCCESS);
-    KNOWN_GAP_EQ(EFI_STATUS_INVALID_PARAMETER, oob_status);
+    ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
+              boot_control->get_slot_info(boot_control, slot_count, &oob));
 
     // Probe set_active_slot with an out-of-range index so we never mutate
-    // persistent slot metadata on platforms that implement it.
+    // persistent slot metadata on platforms that implement it. A device whose
+    // policy forbids the change may say so before it looks at the index.
     const EfiStatus set_status =
         boot_control->set_active_slot(boot_control, slot_count);
-    if (set_status != EFI_STATUS_UNSUPPORTED) {
-      ASSERT_TRUE(set_status == EFI_STATUS_INVALID_PARAMETER ||
-                  set_status == EFI_STATUS_ACCESS_DENIED);
-    }
+    ASSERT_TRUE(set_status == EFI_STATUS_INVALID_PARAMETER ||
+                set_status == EFI_STATUS_ACCESS_DENIED);
   }
 
   ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
@@ -114,11 +110,12 @@ void test_gbl_boot_control() {
   ASSERT_TRUE(is_valid_boot_mode(mode));
 
   // HandleLoadedOs(os != NULL) may override HLOS handoff and never return, so
-  // only probe the spec's NULL-parameter check (default lib/uefi ignores os).
+  // only probe the spec's NULL-parameter check. The method is optional: one
+  // that does not handle OS images may answer EFI_UNSUPPORTED instead.
   const EfiStatus handle_status =
       boot_control->handle_loaded_os(boot_control, nullptr);
   if (handle_status != EFI_STATUS_UNSUPPORTED) {
-    KNOWN_GAP_EQ(EFI_STATUS_INVALID_PARAMETER, handle_status);
+    ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER, handle_status);
   }
 }
 

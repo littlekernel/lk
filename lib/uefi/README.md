@@ -80,7 +80,7 @@ that calls what the system table it is handed points to:
 | `console.cpp` | `ConOut->OutputString` |
 | `memory.cpp` | pool and page allocation (`LOADER_DATA`), the memory map, `CopyMem`, `SetMem`, `CalculateCrc32` |
 | `events.cpp` | TPL, events (`WaitForEvent`, `NOTIFY_SIGNAL`, timer), timestamp protocol, and `Stall` |
-| `protocols.cpp` | `OpenProtocol`, `CloseProtocol`, `LocateHandle`, `LocateHandleBuffer`, and loaded image |
+| `protocols.cpp` | `OpenProtocol`, `HandleProtocol`, `CloseProtocol`, `LocateHandle`, `LocateHandleBuffer`, and loaded image |
 | `block_io.cpp` | block I/O, block I/O 2 (`CheckEvent(NULL)` polling, reads from a notification, flush), and erase block on a fixture device |
 | `variables.cpp` | `GetVariable` and `SetVariable`, including `GBL_EFI_VENDOR_GUID` variables |
 | `gbl_boot_control.cpp` | `GBL_EFI_BOOT_CONTROL_PROTOCOL`, `GBL_EFI_AVB_PROTOCOL`, and optional GBL protocols |
@@ -122,8 +122,10 @@ out, and the test with it.
 
 Each protocol an application can ask the boot services for is a row of one
 table, which `LocateProtocol()`, `LocateHandle()`, `OpenProtocol()` and
-`CloseProtocol()` search by GUID. lib/uefi's rows are written with
-`UEFI_DEFAULT_PROTOCOL()` in the file that implements the protocol:
+`CloseProtocol()` search by GUID. `HandleProtocol()` serves
+`EFI_LOADED_IMAGE_PROTOCOL` alone, by way of `OpenProtocol()`. lib/uefi's rows
+are written with `UEFI_DEFAULT_PROTOCOL()` in the file that implements the
+protocol:
 
 ```cpp
 UEFI_DEFAULT_PROTOCOL(EFI_BLOCK_IO_PROTOCOL_GUID, .open = open_block_device,
@@ -204,10 +206,11 @@ The same can be read off a build without booting it:
 
 The `uefi_protocol_tests` case is part of `ut all`. It asks for each protocol
 lib/uefi provides the way an application does, through `LocateProtocol()`,
-`LocateHandle()`, `OpenProtocol()` and `CloseProtocol()`, and checks the
-interface or the status that comes back. Block devices are represented by a
-private BIO device, so the result does not depend on the machine's disks. Rows
-of its own check that a platform row replaces or withholds lib/uefi's.
+`LocateHandle()`, `OpenProtocol()`, `HandleProtocol()` and `CloseProtocol()`,
+and checks the interface or the status that comes back. Block devices are
+represented by a private BIO device, so the result does not depend on the
+machine's disks. Rows of its own check that a platform row replaces or
+withholds lib/uefi's.
 
 ## Block I/O buffer regression tests
 
