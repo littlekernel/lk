@@ -382,12 +382,11 @@ hex:
 
         /* shared output code */
 _output_string:
-        string_len = strlen(s);
+        // with a precision %s need not be terminated, so nothing past it may be read
+        string_len = (c == 's' && (flags & HAS_PRECISION)) ? strnlen(s, precision_num) : strlen(s);
         uint precision_fill = 0;
         if (c == 's') {
-            if (flags & HAS_PRECISION) {
-                string_len = strnlen(s, precision_num);
-            }
+            // the precision is the length
         } else if (c == 'd' || c == 'i' || c == 'u' || c == 'x') {
             if (flags & HAS_PRECISION) {
                 flags &= ~LEADZEROFLAG;
