@@ -105,7 +105,6 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 
 - APLIC + IMSIC support
 - CLIC support [#527]
-- current_time() off by 2.4% at 32768Hz (divides by rate/1000)
 - No way to keep the compiler from using FP registers in kernel code
 - MSI: every platform returns ERR_NOT_SUPPORTED
 - sifive_u qemu timers [#369]
@@ -220,6 +219,7 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 
 ## Recently landed
 
+- ~~riscv current_time() and current_time_hires() accurate at non-MHz rates (e.g. 32768Hz)~~
 - ~~lib/gfx builds only the formats its display drivers name in GFX_FORMATS (every one with tests); one format skips the dispatch and is ~5KB instead of ~13KB on arm64~~
 - ~~lib/gfx in C++ behind its C API: per-format ops tables from templates, unit tests, `gfx bench`, copyrect/clip/line/blend fixes, ARGB blend onto any format, gfx_draw_mono_bitmap(); lib/font draws a glyph in one call and gfxconsole flushes once per print~~
 - ~~One atomics convention: C11 `_Atomic` in C, `std::atomic` in C++, `<stdatomic.h>` usable from both (docs/atomics.md); legacy arch/atomic.h API removed (its cmpxchg stub with it) [#277]; 68000/386 on lib/atomic_fallback~~
