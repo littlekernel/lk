@@ -41,6 +41,8 @@ jobs:
         arch:
           - arm
           - arm64
+          - arm64-16k
+          - arm64-64k
           - arm64-gicv3
           - arm-m3
           - arm-m4
