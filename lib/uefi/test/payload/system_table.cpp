@@ -57,20 +57,22 @@ constexpr uint32_t kDebugImageInfoTypeNormal = 1;
 void test_system_table() {
   ASSERT_EQ(kSystemTableSignature, g_st->header.signature);
   ASSERT_TRUE(g_st->header.revision >= (2u << 16));
-  KNOWN_GAP(header_is_valid(g_st->header, kSystemTableSignature,
-                            sizeof(EfiSystemTable)));
+  ASSERT_TRUE(header_is_valid(g_st->header, kSystemTableSignature,
+                              sizeof(EfiSystemTable)));
 
   ASSERT_TRUE(g_st->firmware_vendor != nullptr);
   ASSERT_TRUE(g_st->firmware_vendor[0] != 0);
   ASSERT_TRUE(g_st->con_out != nullptr);
 
   ASSERT_TRUE(bs() != nullptr);
-  KNOWN_GAP(header_is_valid(bs()->hdr, kBootServicesSignature,
-                            sizeof(EfiBootService)));
+  ASSERT_TRUE(bs()->hdr.revision >= (2u << 16));
+  ASSERT_TRUE(header_is_valid(bs()->hdr, kBootServicesSignature,
+                              sizeof(EfiBootService)));
 
   ASSERT_TRUE(rt() != nullptr);
-  KNOWN_GAP(header_is_valid(rt()->hdr, kRuntimeServicesSignature,
-                            sizeof(EfiRuntimeService)));
+  ASSERT_TRUE(rt()->hdr.revision >= (2u << 16));
+  ASSERT_TRUE(header_is_valid(rt()->hdr, kRuntimeServicesSignature,
+                              sizeof(EfiRuntimeService)));
 }
 
 void test_configuration_tables() {
