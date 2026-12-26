@@ -88,7 +88,15 @@ status_t tcp_open_listen(tcp_socket_t **handle, uint16_t port);
 status_t tcp_accept_timeout(tcp_socket_t *listen_socket, tcp_socket_t **accept_socket, lk_time_t timeout);
 status_t tcp_close(tcp_socket_t *socket);
 ssize_t tcp_read(tcp_socket_t *socket, void *buf, size_t len);
-ssize_t tcp_write(tcp_socket_t *socket, const void *buf, size_t len);
+
+// Queue len bytes for sending, waiting up to timeout for room as the peer drains them. Returns
+// the number of bytes queued, which is less than len if the time ran out partway, or
+// ERR_TIMED_OUT if there was no room for any.
+ssize_t tcp_write_timeout(tcp_socket_t *socket, const void *buf, size_t len, lk_time_t timeout);
+
+static inline ssize_t tcp_write(tcp_socket_t *socket, const void *buf, size_t len) {
+    return tcp_write_timeout(socket, buf, len, INFINITE_TIME);
+}
 
 static inline status_t tcp_accept(tcp_socket_t *listen_socket, tcp_socket_t **accept_socket) {
     return tcp_accept_timeout(listen_socket, accept_socket, INFINITE_TIME);

@@ -2072,8 +2072,8 @@ out:
     return ret;
 }
 
-ssize_t tcp_write(tcp_socket_t *socket, const void *buf, size_t len) {
-    LTRACEF("socket %p, buf %p, len %zu\n", socket, buf, len);
+ssize_t tcp_write_timeout(tcp_socket_t *socket, const void *buf, size_t len, lk_time_t timeout) {
+    LTRACEF("socket %p, buf %p, len %zu, timeout %u\n", socket, buf, len, timeout);
     if (!socket)
         return ERR_INVALID_ARGS;
     if (len == 0)
@@ -2084,6 +2084,15 @@ ssize_t tcp_write(tcp_socket_t *socket, const void *buf, size_t len) {
     tcp_socket_t *s = socket;
     inc_socket_ref(s);
 
+    const lk_time_t start = current_time();
+    const auto time_left = [start, timeout]() -> lk_time_t {
+        if (timeout == INFINITE_TIME) {
+            return INFINITE_TIME;
+        }
+        const lk_time_t elapsed = current_time() - start;
+        return elapsed < timeout ? timeout - elapsed : 0;
+    };
+
     ssize_t ret = (ssize_t)len;
     pktbuf_t *spare = NULL;
     size_t off = 0;
@@ -2091,7 +2100,10 @@ ssize_t tcp_write(tcp_socket_t *socket, const void *buf, size_t len) {
         LTRACEF("off %zu, len %zu\n", off, len);
 
         /* wait for the tx queue to open up */
-        event_wait(&s->tx_event);
+        if (event_wait_timeout(&s->tx_event, time_left()) == ERR_TIMED_OUT) {
+            ret = off > 0 ? (ssize_t)off : ERR_TIMED_OUT;
+            break;
+        }
 
         mutex_acquire(&s->lock);
 
@@ -2137,9 +2149,12 @@ ssize_t tcp_write(tcp_socket_t *socket, const void *buf, size_t len) {
                  * blocking allocator is serviced by frees that may need it
                  * (and the stack thread takes s->lock in tcp_input) */
                 mutex_release(&s->lock);
-                spare = pktbuf_alloc_timeout(INFINITE_TIME);
+                spare = pktbuf_alloc_timeout(time_left());
                 if (spare == NULL) {
                     ret = ERR_NO_MEMORY;
+                    if (time_left() == 0) {
+                        ret = off > 0 ? (ssize_t)off : ERR_TIMED_OUT;
+                    }
                     break;
                 }
                 /* revalidate everything */
