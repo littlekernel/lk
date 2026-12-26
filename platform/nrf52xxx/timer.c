@@ -100,17 +100,18 @@ lk_time_t current_time(void) {
 
 // time in usec
 lk_bigtime_t current_time_hires(void) {
-    volatile uint64_t t;
-    volatile uint32_t delta;
+    uint64_t t;
+    uint32_t delta;
 
     do {
         // order of operations below is critical to catch if timer is updated
         // during the calculations.
         t = base_counter;
-        delta = (nrf_rtc_counter_get(NRF_RTC1) - last_cc);
-    } while ((t != base_counter));
+        delta = RTC_WRAP(nrf_rtc_counter_get(NRF_RTC1) - last_cc);
+    } while (t != base_counter);
 
-    return DIV_BY_32768((t + delta * 1000) * 1000);
+    const uint64_t scaled = t + (uint64_t)delta * 1000ULL;
+    return DIV_BY_32768(scaled) * 1000ULL + DIV_BY_32768((scaled & 0x7fffULL) * 1000ULL);
 }
 
 void nrf52_RTC1_IRQ(void) {
@@ -121,7 +122,7 @@ void nrf52_RTC1_IRQ(void) {
     nrf_rtc_event_clear(NRF_RTC1, nrf_rtc_compare_event_get(LK_RTC_CC_CHAN));
     // calculate time of next interrupt
     last_cc = nrf_rtc_cc_get(NRF_RTC1, LK_RTC_CC_CHAN);
-    nrf_rtc_cc_set(NRF_RTC1, LK_RTC_CC_CHAN, last_cc + rtc_counts_per_tick);
+    nrf_rtc_cc_set(NRF_RTC1, LK_RTC_CC_CHAN, RTC_WRAP(last_cc + rtc_counts_per_tick));
 
     bool resched = false;
     if (cb) {
