@@ -65,6 +65,10 @@ scripts/do-qemux86 -u -s 4 -A 'lk.autorun=ut all; poweroff'
 ./scripts/run-qemu-boot-tests.py --arch x86-64-uefi
 ```
 
+Booting with a command line needs the EFI shell. Some OVMF builds have it built in; where
+yours does not (Ubuntu 26.04), install the `efi-shell-x64` package and the script puts that
+shell on the ESP.
+
 The script synthesizes the ESP from `build-<project>/esp/` using QEMU's
 `fat:rw:` virtual FAT drive — no disk image or mtools needed.
 

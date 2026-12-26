@@ -293,6 +293,13 @@ function prepare_esp {
     if [[ -n "$CMDLINE" ]]; then
         cp "${PROJECT_BUILDDIR}/lk.efi" "$esp/lk.efi"
         printf 'echo -off\n\\lk.efi %s\n' "$CMDLINE" > "$esp/startup.nsh"
+        # not every OVMF build has the shell built in: boot a packaged one if
+        # there is one (efi-shell-x64 on debian and ubuntu)
+        local shell="/usr/share/efi-shell-x64/shellx64.efi"
+        if [[ -f "$shell" ]]; then
+            mkdir -p "$esp/EFI/BOOT"
+            cp "$shell" "$esp/EFI/BOOT/BOOTX64.EFI"
+        fi
     else
         mkdir -p "$esp/EFI/BOOT"
         cp "${PROJECT_BUILDDIR}/lk.efi" "$esp/EFI/BOOT/BOOTX64.EFI"
