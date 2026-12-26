@@ -379,8 +379,14 @@ int load_sections_and_execute(ImageReader *reader,
   char path[FS_MAX_PATH_LEN];
   reader->get_name(path, sizeof(path));
   path[sizeof(path) - 1] = '\0';
-  setup_debug_support(table, image_base, virtual_size, path);
-  DEFER { teardown_debug_support(image_base); };
+  LoadedImage *loaded_image =
+      create_loaded_image(&table, image_base, virtual_size, path);
+  if (loaded_image == nullptr) {
+    return ERR_NO_MEMORY;
+  }
+  DEFER { destroy_loaded_image(loaded_image); };
+  setup_debug_support(&loaded_image->protocol, loaded_image);
+  DEFER { teardown_debug_support(loaded_image); };
 
   constexpr size_t kStackSize = 1 * 1024ul * 1024;
   auto stack = reinterpret_cast<char *>(alloc_uefi_stack(kStackSize));
@@ -399,8 +405,9 @@ int load_sections_and_execute(ImageReader *reader,
   finish_table_header(&runtime_service.hdr, sizeof(runtime_service));
   finish_table_header(&table.header, sizeof(table));
   LTRACEF("Calling kernel with stack [%p, %p]\n", stack, stack + kStackSize - 1);
+  // The application gets its LoadedImage as the handle of its image.
   int ret = static_cast<int>(
-      call_with_stack(stack + kStackSize, entry, image_base, &table));
+      call_with_stack(stack + kStackSize, entry, loaded_image, &table));
 
   return ret;
 }

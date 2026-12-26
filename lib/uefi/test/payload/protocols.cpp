@@ -38,9 +38,32 @@ void test_protocols() {
     };
     auto *loaded = static_cast<const EfiLoadedImageProtocol *>(opened);
     ASSERT_EQ(&__ImageBase, loaded->image_base);
-    KNOWN_GAP_EQ(EFI_LOADED_IMAGE_PROTOCOL_REVISION, loaded->revision);
-    KNOWN_GAP_EQ(g_st, loaded->system_table);
-    KNOWN_GAP(loaded->image_size >= image_size());
+    ASSERT_EQ(EFI_LOADED_IMAGE_PROTOCOL_REVISION, loaded->revision);
+    ASSERT_EQ(g_st, loaded->system_table);
+    ASSERT_TRUE(loaded->image_size >= image_size());
+    ASSERT_EQ(EFI_MEMORY_TYPE_LOADER_CODE, loaded->image_code_type);
+    ASSERT_EQ(EFI_MEMORY_TYPE_LOADER_DATA, loaded->image_data_type);
+
+    // A handle has one interface for a protocol, whichever service is asked
+    // for it.
+    void *handled = nullptr;
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              bs()->handle_protocol(g_image, image_guid, &handled));
+    ASSERT_EQ(opened, handled);
+
+    // A null handle, protocol, or interface is an invalid parameter.
+    ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
+              bs()->open_protocol(nullptr, image_guid, &opened, g_image,
+                                  nullptr, kByHandle));
+    ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
+              bs()->open_protocol(g_image, nullptr, &opened, g_image, nullptr,
+                                  kByHandle));
+    ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
+              bs()->handle_protocol(nullptr, image_guid, &handled));
+    ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
+              bs()->handle_protocol(g_image, nullptr, &handled));
+    ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
+              bs()->handle_protocol(g_image, image_guid, nullptr));
   }
 
   ASSERT_EQ(EFI_STATUS_UNSUPPORTED,
@@ -75,6 +98,12 @@ void test_protocols() {
             bs()->open_protocol(handle, guid, &opened, g_image, nullptr,
                                 kByHandle));
   ASSERT_TRUE(opened != nullptr);
+  void *handled = nullptr;
+  ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->handle_protocol(handle, guid, &handled));
+  ASSERT_TRUE(handled != nullptr);
+  ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
+            bs()->open_protocol(nullptr, guid, &opened, g_image, nullptr,
+                                kByHandle));
   size = sizeof(unused);
   ASSERT_EQ(EFI_STATUS_NOT_FOUND,
             bs()->locate_handle(kByProtocol, &kNoProtocol, nullptr, &size,
