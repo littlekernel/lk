@@ -9,6 +9,7 @@
 
 #include <lk/compiler.h>
 #include <lk/list.h>
+#include <stdatomic.h>
 #include <arch/arm64/mmu.h>
 
 __BEGIN_CDECLS
@@ -29,11 +30,11 @@ struct arch_aspace {
     uint16_t asid;
 
     /* cpus that currently have this aspace loaded, kept by arch_mmu_context_switch() */
-    volatile int active_cpus;
+    _Atomic(int) active_cpus;
 };
 
 static inline int arch_aspace_active_cpus(const struct arch_aspace *aspace) {
-    return __atomic_load_n(&aspace->active_cpus, __ATOMIC_RELAXED);
+    return atomic_load_explicit(&aspace->active_cpus, memory_order_relaxed);
 }
 
 __END_CDECLS

@@ -29,7 +29,7 @@ struct EfiEventImpl final {
   void *notify_ctx = nullptr;
   volatile bool callback_called = false;
   thread_t *creator_thread = nullptr;
-  bool ready() const { return ev.signaled; }
+  bool ready() const { return event_is_signaled(&ev); }
   struct list_node node;
 };
 

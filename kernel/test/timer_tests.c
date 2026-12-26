@@ -13,7 +13,6 @@
  * The windows they aim at are narrow, so a run under KVM or on bare metal is worth far
  * more than one under TCG, which serializes the cpus. */
 
-#include <arch/atomic.h>
 #include <arch/ops.h>
 #include <kernel/event.h>
 #include <kernel/mp.h>
@@ -27,6 +26,7 @@
 #include <lk/err.h>
 #include <platform.h>
 #include <platform/time.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,15 +37,15 @@ struct inflight_timer {
     timer_t timer;
     timer_t release_timer;
     spin_lock_t lock;
-    int started;
-    int release;
-    int finished;
-    int lock_result; // 0 not tried, 1 took lock, 2 backed off on cancel
+    _Atomic(int) started;
+    _Atomic(int) release;
+    _Atomic(int) finished;
+    _Atomic(int) lock_result; // 0 not tried, 1 took lock, 2 backed off on cancel
 };
 
-static bool inflight_wait_flag(const int *flag, lk_bigtime_t limit_us) {
+static bool inflight_wait_flag(const _Atomic(int) *flag, lk_bigtime_t limit_us) {
     const lk_bigtime_t start = current_time_hires();
-    while (!__atomic_load_n(flag, __ATOMIC_ACQUIRE)) {
+    while (!atomic_load_explicit(flag, memory_order_acquire)) {
         if (current_time_hires() - start > limit_us)
             return false;
         arch_spinloop_pause();
@@ -57,27 +57,27 @@ static bool inflight_wait_flag(const int *flag, lk_bigtime_t limit_us) {
 // tries to re-arm itself, which a pending cancel must refuse.
 static enum handler_return inflight_spin_cb(timer_t *t, lk_time_t now, void *arg) {
     struct inflight_timer *s = arg;
-    __atomic_store_n(&s->started, 1, __ATOMIC_RELEASE);
+    atomic_store_explicit(&s->started, 1, memory_order_release);
     inflight_wait_flag(&s->release, 500 * 1000);
     timer_set_oneshot(t, 1000, inflight_spin_cb, s);
-    __atomic_store_n(&s->finished, 1, __ATOMIC_RELEASE);
+    atomic_store_explicit(&s->finished, 1, memory_order_release);
     return INT_NO_RESCHEDULE;
 }
 
 static enum handler_return inflight_release_cb(timer_t *t, lk_time_t now, void *arg) {
     struct inflight_timer *s = arg;
-    __atomic_store_n(&s->release, 1, __ATOMIC_RELEASE);
+    atomic_store_explicit(&s->release, 1, memory_order_release);
     return INT_NO_RESCHEDULE;
 }
 
 static enum handler_return inflight_trylock_cb(timer_t *t, lk_time_t now, void *arg) {
     struct inflight_timer *s = arg;
-    __atomic_store_n(&s->started, 1, __ATOMIC_RELEASE);
+    atomic_store_explicit(&s->started, 1, memory_order_release);
     const bool got = timer_trylock_or_cancel(t, &s->lock);
     if (got)
         spin_unlock(&s->lock);
-    __atomic_store_n(&s->lock_result, got ? 1 : 2, __ATOMIC_RELEASE);
-    __atomic_store_n(&s->finished, 1, __ATOMIC_RELEASE);
+    atomic_store_explicit(&s->lock_result, got ? 1 : 2, memory_order_release);
+    atomic_store_explicit(&s->finished, 1, memory_order_release);
     return INT_NO_RESCHEDULE;
 }
 
@@ -128,7 +128,7 @@ static bool test_timer_cancel_waits_for_callback(void) {
     const bool dequeued = timer_cancel(&s.timer);
 
     EXPECT_FALSE(dequeued, "cancel claims to have caught a timer that already fired");
-    EXPECT_EQ(1, __atomic_load_n(&s.finished, __ATOMIC_ACQUIRE),
+    EXPECT_EQ(1, atomic_load_explicit(&s.finished, memory_order_acquire),
               "timer_cancel returned while the callback was still running");
     EXPECT_FALSE(list_in_list(&s.timer.node), "callback re-armed a canceled timer");
 
@@ -183,9 +183,9 @@ static bool test_timer_trylock_or_cancel(void) {
 
     EXPECT_TRUE(started, "callback never started");
     EXPECT_FALSE(dequeued, "cancel claims to have caught a timer that already fired");
-    EXPECT_EQ(1, __atomic_load_n(&s.finished, __ATOMIC_ACQUIRE),
+    EXPECT_EQ(1, atomic_load_explicit(&s.finished, memory_order_acquire),
               "timer_cancel returned while the callback was still running");
-    EXPECT_EQ(2, __atomic_load_n(&s.lock_result, __ATOMIC_ACQUIRE),
+    EXPECT_EQ(2, atomic_load_explicit(&s.lock_result, memory_order_acquire),
               "callback did not back off on cancel");
 
     thread_set_pinned_cpu(self, old_pin);
@@ -243,8 +243,17 @@ static void stress_spin_us(uint32_t us) {
     }
 }
 
-static int stress_load(const int *p) {
-    return __atomic_load_n(p, __ATOMIC_ACQUIRE);
+static int stress_load(const _Atomic(int) *p) {
+    return atomic_load_explicit(p, memory_order_acquire);
+}
+
+/* for counters, read once their threads are joined */
+static int stress_count(const _Atomic(int) *p) {
+    return atomic_load_explicit(p, memory_order_relaxed);
+}
+
+static void stress_add(_Atomic(int) *p, int val) {
+    atomic_fetch_add_explicit(p, val, memory_order_relaxed);
 }
 
 /* Creates and starts a thread per stride-sized arg; returns how many started. */
@@ -279,7 +288,7 @@ struct tw_state;
 struct tw_waiter {
     event_t ev;
     event_t ack;
-    int want_ack;
+    _Atomic(int) want_ack;
     struct tw_state *st;
 };
 
@@ -287,12 +296,12 @@ struct tw_state {
     mutex_t lock;
     struct tw_waiter *w;
     int nwaiters;
-    int stop;
-    int waiters_left;
-    int iterations;
-    int timeouts;
-    int bad_wait;
-    int bad_ack;
+    _Atomic(int) stop;
+    _Atomic(int) waiters_left;
+    _Atomic(int) iterations;
+    _Atomic(int) timeouts;
+    _Atomic(int) bad_wait;
+    _Atomic(int) bad_ack;
 };
 
 static int tw_waiter_thread(void *arg) {
@@ -313,19 +322,19 @@ static int tw_waiter_thread(void *arg) {
             }
         }
         if (err == ERR_TIMED_OUT) {
-            atomic_add(&st->timeouts, 1);
+            stress_add(&st->timeouts, 1);
         } else if (err != NO_ERROR) {
-            atomic_add(&st->bad_wait, 1);
+            stress_add(&st->bad_wait, 1);
         }
 
-        __atomic_store_n(&w->want_ack, 1, __ATOMIC_RELEASE);
+        atomic_store_explicit(&w->want_ack, 1, memory_order_release);
         if (event_wait_timeout(&w->ack, 5000) != NO_ERROR) {
-            atomic_add(&st->bad_ack, 1);
+            stress_add(&st->bad_ack, 1);
         }
-        atomic_add(&st->iterations, 1);
+        stress_add(&st->iterations, 1);
     }
 
-    atomic_add(&st->waiters_left, -1);
+    stress_add(&st->waiters_left, -1);
     return 0;
 }
 
@@ -336,7 +345,7 @@ static int tw_waker_thread(void *arg) {
     while (stress_load(&st->waiters_left) > 0) {
         for (int i = 0; i < st->nwaiters; i++) {
             struct tw_waiter *w = &st->w[i];
-            if (__atomic_exchange_n(&w->want_ack, 0, __ATOMIC_ACQ_REL)) {
+            if (atomic_exchange_explicit(&w->want_ack, 0, memory_order_acq_rel)) {
                 event_signal(&w->ack, false);
             } else if ((stress_rand(&rng) & 3) == 0) {
                 event_signal(&w->ev, false);
@@ -367,7 +376,7 @@ static struct stress_report stress_timed_waits(lk_time_t duration, bool verbose)
     mutex_init(&st->lock);
     st->w = w;
     st->nwaiters = nwaiters;
-    st->waiters_left = nwaiters;
+    atomic_init(&st->waiters_left, nwaiters);
     for (int i = 0; i < nwaiters; i++) {
         event_init(&w[i].ev, false, EVENT_FLAG_AUTOUNSIGNAL);
         event_init(&w[i].ack, false, EVENT_FLAG_AUTOUNSIGNAL);
@@ -377,20 +386,22 @@ static struct stress_report stress_timed_waits(lk_time_t duration, bool verbose)
     const int waiters = stress_start(threads, nwaiters, "tw waiter", tw_waiter_thread, w,
                                      sizeof(*w));
     /* the ones that never started will not count themselves out */
-    atomic_add(&st->waiters_left, waiters - nwaiters);
+    stress_add(&st->waiters_left, waiters - nwaiters);
     const int wakers = stress_start(threads + waiters, nwakers, "tw waker", tw_waker_thread, st, 0);
 
     thread_sleep(duration);
-    __atomic_store_n(&st->stop, 1, __ATOMIC_RELEASE);
+    atomic_store_explicit(&st->stop, 1, memory_order_release);
     stress_join(threads, waiters + wakers);
 
     r.threads = waiters + wakers;
-    r.iterations = st->iterations;
-    r.failures = st->bad_wait + st->bad_ack + (waiters < nwaiters) + (wakers < nwakers);
+    r.iterations = stress_count(&st->iterations);
+    r.failures = stress_count(&st->bad_wait) + stress_count(&st->bad_ack) +
+                 (waiters < nwaiters) + (wakers < nwakers);
     if (verbose) {
         printf("timer_stress wait: %d waiters %d wakers, %d iterations, %d timeouts, "
                "%d bad waits, %d bad acks\n",
-               waiters, wakers, st->iterations, st->timeouts, st->bad_wait, st->bad_ack);
+               waiters, wakers, stress_count(&st->iterations), stress_count(&st->timeouts),
+               stress_count(&st->bad_wait), stress_count(&st->bad_ack));
     }
 
     for (int i = 0; i < nwaiters; i++) {
@@ -415,9 +426,9 @@ out:
 #define STOMP_BYTES 512
 
 struct sleep_state {
-    int stop;
-    int iterations;
-    int stomped;
+    _Atomic(int) stop;
+    _Atomic(int) iterations;
+    _Atomic(int) stomped;
 };
 
 static __NO_INLINE void sleep_once(lk_time_t ms) {
@@ -445,9 +456,9 @@ static int sleeper_thread(void *arg) {
     while (!stress_load(&st->stop)) {
         sleep_once(1 + stress_rand(&rng) % 2);
         if (!stomp_check(stress_rand(&rng))) {
-            atomic_add(&st->stomped, 1);
+            stress_add(&st->stomped, 1);
         }
-        atomic_add(&st->iterations, 1);
+        stress_add(&st->iterations, 1);
     }
     return 0;
 }
@@ -480,15 +491,15 @@ static struct stress_report stress_sleep(lk_time_t duration, bool verbose) {
                                       st, 0);
 
     thread_sleep(duration);
-    __atomic_store_n(&st->stop, 1, __ATOMIC_RELEASE);
+    atomic_store_explicit(&st->stop, 1, memory_order_release);
     stress_join(threads, sleepers + yielders);
 
     r.threads = sleepers + yielders;
-    r.iterations = st->iterations;
-    r.failures = st->stomped + (sleepers < nsleepers) + (yielders < nyielders);
+    r.iterations = stress_count(&st->iterations);
+    r.failures = stress_count(&st->stomped) + (sleepers < nsleepers) + (yielders < nyielders);
     if (verbose) {
         printf("timer_stress sleep: %d sleepers %d yielders, %d iterations, %d stomped\n",
-               sleepers, yielders, st->iterations, st->stomped);
+               sleepers, yielders, stress_count(&st->iterations), stress_count(&st->stomped));
     }
 
 out:
@@ -509,30 +520,30 @@ struct poison_timer {
     timer_t timer;
     uint32_t magic;
     uint32_t spin_us;
-    int fired;
+    _Atomic(int) fired;
 };
 
 struct poison_state {
     const struct stress_cpus *cpus;
-    int stop;
-    int iterations;
-    int dequeued;
-    int fired;
-    int mismatched;
-    int no_memory;
+    _Atomic(int) stop;
+    _Atomic(int) iterations;
+    _Atomic(int) dequeued;
+    _Atomic(int) fired;
+    _Atomic(int) mismatched;
+    _Atomic(int) no_memory;
 };
 
 /* callbacks reach it without trusting the (maybe poisoned) timer */
-static int poison_bad_callbacks;
+static _Atomic(int) poison_bad_callbacks;
 
 static enum handler_return poison_cb(timer_t *t, lk_time_t now, void *arg) {
     struct poison_timer *p = arg;
     if (p->magic != POISON_MAGIC) {
-        atomic_add(&poison_bad_callbacks, 1);
+        stress_add(&poison_bad_callbacks, 1);
         return INT_NO_RESCHEDULE;
     }
     stress_spin_us(p->spin_us);
-    __atomic_store_n(&p->fired, 1, __ATOMIC_RELEASE);
+    atomic_store_explicit(&p->fired, 1, memory_order_release);
     return INT_NO_RESCHEDULE;
 }
 
@@ -562,7 +573,7 @@ static int poison_thread(void *arg) {
     while (!stress_load(&st->stop)) {
         struct poison_timer *p = malloc(sizeof(*p));
         if (!p) {
-            atomic_add(&st->no_memory, 1);
+            stress_add(&st->no_memory, 1);
             break;
         }
         memset(p, 0, sizeof(*p));
@@ -579,13 +590,13 @@ static int poison_thread(void *arg) {
         const bool dequeued = timer_cancel(&p->timer);
         const bool fired = stress_load(&p->fired);
         if (dequeued == fired) {
-            atomic_add(&st->mismatched, 1);
+            stress_add(&st->mismatched, 1);
         }
-        atomic_add(dequeued ? &st->dequeued : &st->fired, 1);
+        stress_add(dequeued ? &st->dequeued : &st->fired, 1);
 
         memset(p, POISON_BYTE, sizeof(*p));
         free(p);
-        atomic_add(&st->iterations, 1);
+        stress_add(&st->iterations, 1);
     }
 
     thread_set_pinned_cpu(self, -1);
@@ -606,22 +617,24 @@ static struct stress_report stress_poison(lk_time_t duration, bool verbose) {
         goto out;
     }
     st->cpus = &cpus;
-    __atomic_store_n(&poison_bad_callbacks, 0, __ATOMIC_RELEASE);
+    atomic_store_explicit(&poison_bad_callbacks, 0, memory_order_release);
 
     const int workers = stress_start(threads, nworkers, "poison", poison_thread, st, 0);
 
     thread_sleep(duration);
-    __atomic_store_n(&st->stop, 1, __ATOMIC_RELEASE);
+    atomic_store_explicit(&st->stop, 1, memory_order_release);
     stress_join(threads, workers);
 
     const int bad_callbacks = stress_load(&poison_bad_callbacks);
     r.threads = workers;
-    r.iterations = st->iterations;
-    r.failures = st->mismatched + bad_callbacks + st->no_memory + (workers < nworkers);
+    r.iterations = stress_count(&st->iterations);
+    r.failures = stress_count(&st->mismatched) + bad_callbacks + stress_count(&st->no_memory) +
+                 (workers < nworkers);
     if (verbose) {
         printf("timer_stress poison: %d workers, %d iterations, %d dequeued, %d fired, "
                "%d mismatched, %d callbacks on poison\n",
-               workers, st->iterations, st->dequeued, st->fired, st->mismatched, bad_callbacks);
+               workers, stress_count(&st->iterations), stress_count(&st->dequeued),
+               stress_count(&st->fired), stress_count(&st->mismatched), bad_callbacks);
     }
 
 out:
@@ -640,30 +653,31 @@ struct periodic_timer {
     uint32_t magic;
     uint32_t spin_us;
     bool rearm;
-    int count;
+    _Atomic(int) count;
 };
 
 struct periodic_state {
     const struct stress_cpus *cpus;
-    int stop;
-    int iterations;
-    int callbacks;
-    int late;
-    int requeued;
-    int no_memory;
+    _Atomic(int) stop;
+    _Atomic(int) iterations;
+    _Atomic(int) callbacks;
+    _Atomic(int) late;
+    _Atomic(int) requeued;
+    _Atomic(int) no_memory;
 };
 
-static int periodic_bad_callbacks;
+static _Atomic(int) periodic_bad_callbacks;
 
 static enum handler_return periodic_cb(timer_t *t, lk_time_t now, void *arg) {
     struct periodic_timer *p = arg;
     if (p->magic != POISON_MAGIC) {
-        atomic_add(&periodic_bad_callbacks, 1);
+        stress_add(&periodic_bad_callbacks, 1);
         return INT_NO_RESCHEDULE;
     }
     /* hold the callback in flight so a cancel from another cpu can land in it */
     stress_spin_us(p->spin_us);
-    __atomic_store_n(&p->count, p->count + 1, __ATOMIC_RELEASE);
+    const int count = atomic_load_explicit(&p->count, memory_order_relaxed);
+    atomic_store_explicit(&p->count, count + 1, memory_order_release);
     if (p->rearm) {
         timer_set_oneshot(t, 1, periodic_cb, p);
     }
@@ -678,7 +692,7 @@ static int periodic_thread(void *arg) {
     while (!stress_load(&st->stop)) {
         struct periodic_timer *p = malloc(sizeof(*p));
         if (!p) {
-            atomic_add(&st->no_memory, 1);
+            stress_add(&st->no_memory, 1);
             break;
         }
         memset(p, 0, sizeof(*p));
@@ -702,17 +716,17 @@ static int periodic_thread(void *arg) {
         const int count = stress_load(&p->count);
         thread_sleep(3);
         if (stress_load(&p->count) != count) {
-            atomic_add(&st->late, 1);
+            stress_add(&st->late, 1);
         }
         if (list_in_list(&p->timer.node)) {
-            atomic_add(&st->requeued, 1);
+            stress_add(&st->requeued, 1);
             timer_cancel(&p->timer);
         }
-        atomic_add(&st->callbacks, count);
+        stress_add(&st->callbacks, count);
 
         memset(p, POISON_BYTE, sizeof(*p));
         free(p);
-        atomic_add(&st->iterations, 1);
+        stress_add(&st->iterations, 1);
     }
 
     thread_set_pinned_cpu(self, -1);
@@ -733,22 +747,24 @@ static struct stress_report stress_periodic(lk_time_t duration, bool verbose) {
         goto out;
     }
     st->cpus = &cpus;
-    __atomic_store_n(&periodic_bad_callbacks, 0, __ATOMIC_RELEASE);
+    atomic_store_explicit(&periodic_bad_callbacks, 0, memory_order_release);
 
     const int workers = stress_start(threads, nworkers, "periodic", periodic_thread, st, 0);
 
     thread_sleep(duration);
-    __atomic_store_n(&st->stop, 1, __ATOMIC_RELEASE);
+    atomic_store_explicit(&st->stop, 1, memory_order_release);
     stress_join(threads, workers);
 
     const int bad_callbacks = stress_load(&periodic_bad_callbacks);
     r.threads = workers;
-    r.iterations = st->iterations;
-    r.failures = st->late + st->requeued + bad_callbacks + st->no_memory + (workers < nworkers);
+    r.iterations = stress_count(&st->iterations);
+    r.failures = stress_count(&st->late) + stress_count(&st->requeued) + bad_callbacks +
+                 stress_count(&st->no_memory) + (workers < nworkers);
     if (verbose) {
         printf("timer_stress periodic: %d workers, %d iterations, %d callbacks, %d fired after "
                "cancel, %d requeued, %d callbacks on poison\n",
-               workers, st->iterations, st->callbacks, st->late, st->requeued, bad_callbacks);
+               workers, stress_count(&st->iterations), stress_count(&st->callbacks),
+               stress_count(&st->late), stress_count(&st->requeued), bad_callbacks);
     }
 
 out:

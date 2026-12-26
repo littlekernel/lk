@@ -7,6 +7,7 @@
 
 #include <kernel/thread.h>
 #include <lk/compiler.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <sys/types.h>
 #include <stdint.h>
@@ -31,12 +32,16 @@ __BEGIN_CDECLS
 //     in the signaled state until a thread attempts to wait (at which
 //     time it will unsignal atomicly and return immediately) or
 //     event_unsignal() is called.
+// - To drain work an event announces, call event_unsignal() first and look for work
+//   after it. Work added before a signal is then either found or signaled again; in
+//   the other order it can be left behind with the event unsignaled.
 
 #define EVENT_MAGIC (0x65766E74)  // "evnt"
 
 typedef struct event {
     uint32_t magic;
-    uint32_t signaled;
+    // written under the thread lock, read without it by event_is_signaled()
+    _Atomic(uint32_t) signaled;
     uint flags;
     wait_queue_t wait;
 } event_t;
@@ -60,6 +65,12 @@ void event_init(event_t *, bool initial, uint flags);
 // Check if an event is initialized.
 static inline bool event_initialized(event_t *e) {
     return e->magic == EVENT_MAGIC;
+}
+
+// Whether the event is signaled right now, without waiting or consuming the signal.
+// When true, the caller sees everything written before the event_signal() that set it.
+static inline bool event_is_signaled(const event_t *e) {
+    return atomic_load_explicit(&e->signaled, memory_order_acquire) != 0;
 }
 
 // Destroy an event. Any threads waiting on the event will be woken up

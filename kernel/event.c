@@ -57,7 +57,7 @@ void event_destroy(event_t *e) {
     THREAD_LOCK(state);
 
     e->magic = 0;
-    __atomic_store_n(&e->signaled, 0, __ATOMIC_RELAXED);
+    atomic_store_explicit(&e->signaled, 0, memory_order_relaxed);
     e->flags = 0;
     wait_queue_destroy(&e->wait, true);
 
@@ -101,11 +101,11 @@ status_t event_wait_etc(event_t *e, lk_time_t timeout, uint flags) {
 
     THREAD_LOCK(state);
 
-    if (__atomic_load_n(&e->signaled, __ATOMIC_ACQUIRE)) {
+    if (atomic_load_explicit(&e->signaled, memory_order_acquire)) {
         /* signaled, we're going to fall through */
         if (e->flags & EVENT_FLAG_AUTOUNSIGNAL) {
             /* autounsignal flag lets one thread fall through before unsignaling */
-            __atomic_store_n(&e->signaled, 0, __ATOMIC_RELAXED);
+            atomic_store_explicit(&e->signaled, 0, memory_order_relaxed);
         }
     } else {
         /* unsignaled, block here */
@@ -142,7 +142,7 @@ int event_signal(event_t *e, bool reschedule) {
 
     THREAD_LOCK(state);
 
-    if (!__atomic_load_n(&e->signaled, __ATOMIC_RELAXED)) {
+    if (!atomic_load_explicit(&e->signaled, memory_order_relaxed)) {
         if (e->flags & EVENT_FLAG_AUTOUNSIGNAL) {
             /* try to release one thread and leave unsignaled if successful */
             ret = wait_queue_wake_one(&e->wait, reschedule, NO_ERROR);
@@ -152,11 +152,11 @@ int event_signal(event_t *e, bool reschedule) {
                  * signaled state and let the next call to event_wait
                  * unsignal the event.
                  */
-                __atomic_store_n(&e->signaled, 1, __ATOMIC_RELEASE);
+                atomic_store_explicit(&e->signaled, 1, memory_order_release);
             }
         } else {
             /* release all threads and remain signaled */
-            __atomic_store_n(&e->signaled, 1, __ATOMIC_RELEASE);
+            atomic_store_explicit(&e->signaled, 1, memory_order_release);
             ret = wait_queue_wake_all(&e->wait, reschedule, NO_ERROR);
         }
     }
@@ -174,6 +174,14 @@ int event_signal(event_t *e, bool reschedule) {
  * functions will once again need to wait until the event object
  * is signaled.
  *
+ * Clear the event first and then look for work. A signaler that adds work and
+ * finds the event still signaled does nothing more, so its work must be visible
+ * to a look that follows the clear. The thread lock provides that: both sides
+ * take it, so either the signaler sees the event cleared, or the caller sees
+ * everything the signaler wrote before event_signal().
+ *
+ * May be called from interrupt context.
+ *
  * @param e  Event object
  *
  * @return  Returns NO_ERROR on success.
@@ -181,7 +189,11 @@ int event_signal(event_t *e, bool reschedule) {
 status_t event_unsignal(event_t *e) {
     DEBUG_ASSERT(e->magic == EVENT_MAGIC);
 
-    __atomic_store_n(&e->signaled, 0, __ATOMIC_RELAXED);
+    THREAD_LOCK(state);
+
+    atomic_store_explicit(&e->signaled, 0, memory_order_relaxed);
+
+    THREAD_UNLOCK(state);
 
     return NO_ERROR;
 }

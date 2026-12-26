@@ -7,6 +7,7 @@
  */
 #include <dev/virtio/net.h>
 
+#include <atomic>
 #include <stdlib.h>
 #include <inttypes.h>
 #include <lk/debug.h>
@@ -23,7 +24,6 @@
 #include <lib/minip.h>
 #include <dev/virtio/virtio-device.h>
 #include <lib/minip/netif.h>
-#include <arch/atomic.h>
 
 #if WITH_KERNEL_VM
 #include <kernel/vm.h>
@@ -541,8 +541,8 @@ status_t virtio_net_init(virtio_device *dev) {
     /* construct the minip netif interface before arming the rx ring, so a
      * frame that arrives immediately has somewhere to go */
     char str[32];
-    static volatile int ndev_count = 0;
-    snprintf(str, sizeof(str), "virtio-net-%d", atomic_add(&ndev_count, 1));
+    static std::atomic<int> ndev_count{0};
+    snprintf(str, sizeof(str), "virtio-net-%d", ndev_count.fetch_add(1, std::memory_order_relaxed));
     netif_create(&ndev->netif, str);
     uint8_t mac[6];
     virtio_net_get_mac_addr(ndev, mac);

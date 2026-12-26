@@ -20,7 +20,6 @@
 #include <string.h>
 #include <lk/trace.h>
 #include <malloc.h>
-#include <arch/atomic.h>
 #include <lk/list.h>
 #include <lk/init.h>
 #include <kernel/event.h>

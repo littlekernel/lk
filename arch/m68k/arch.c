@@ -54,13 +54,3 @@ void arch_clean_cache_range(addr_t start, size_t len) {  } // TODO: may need to 
 void arch_clean_invalidate_cache_range(addr_t start, size_t len) { PANIC_UNIMPLEMENTED; }
 void arch_invalidate_cache_range(addr_t start, size_t len) { PANIC_UNIMPLEMENTED; }
 void arch_sync_cache_range(addr_t start, size_t len) { PANIC_UNIMPLEMENTED; }
-
-/* atomics that may need to be implemented */
-// from https://gcc.gnu.org/wiki/Atomic/GCCMM/LIbrary
-unsigned int  __atomic_fetch_add_4  (volatile void *mem, unsigned int val, int model) {
-    arch_interrupt_saved_state_t state = arch_interrupt_save();
-    unsigned int old = *(volatile unsigned int *)mem;
-    *(volatile unsigned int *)mem = old + val;
-    arch_interrupt_restore(state);
-    return old;
-}

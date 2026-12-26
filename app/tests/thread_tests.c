@@ -22,7 +22,7 @@
 #include <kernel/event.h>
 #include <platform.h>
 #include <platform/time.h>
-#include <arch/atomic.h>
+#include <stdatomic.h>
 
 /* Everything here is only reachable through the console command at the bottom,
  * so without lib/console in the build there is nothing to emit. */
@@ -84,14 +84,14 @@ static void context_switch_test(void) {
     thread_sleep(100);
 }
 
-static volatile int preempt_count;
+static _Atomic(int) preempt_count;
 
 static int preempt_tester(void *arg) {
     spin(1000000);
 
     printf("exiting ts %lld\n", current_time_hires());
 
-    atomic_add(&preempt_count, -1);
+    atomic_fetch_sub_explicit(&preempt_count, 1, memory_order_relaxed);
 #undef COUNT
 
     return 0;
@@ -103,12 +103,12 @@ static void preempt_test(void) {
      * that they complete at roughly the same time. */
     printf("testing preemption\n");
 
-    preempt_count = 5;
+    atomic_store_explicit(&preempt_count, 5, memory_order_relaxed);
 
-    for (int i = 0; i < preempt_count; i++)
+    for (int i = 0; i < 5; i++)
         thread_detach_and_resume(thread_create("preempt tester", &preempt_tester, NULL, LOW_PRIORITY, DEFAULT_STACK_SIZE));
 
-    while (preempt_count > 0) {
+    while (atomic_load_explicit(&preempt_count, memory_order_relaxed) > 0) {
         thread_sleep(1000);
     }
 
@@ -119,15 +119,15 @@ static void preempt_test(void) {
      * complete in order, about a second apart. */
     printf("testing real time preemption\n");
 
-    preempt_count = 5;
+    atomic_store_explicit(&preempt_count, 5, memory_order_relaxed);
 
-    for (int i = 0; i < preempt_count; i++) {
+    for (int i = 0; i < 5; i++) {
         thread_t *t = thread_create("preempt tester", &preempt_tester, NULL, LOW_PRIORITY, DEFAULT_STACK_SIZE);
         thread_set_real_time(t);
         thread_detach_and_resume(t);
     }
 
-    while (preempt_count > 0) {
+    while (atomic_load_explicit(&preempt_count, memory_order_relaxed) > 0) {
         thread_sleep(1000);
     }
 

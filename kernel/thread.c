@@ -832,7 +832,8 @@ void thread_signal_kill(thread_t *t) {
     THREAD_LOCK(state);
 
     // written only under thread_lock, so a store is enough (some cpus have no atomic or)
-    __atomic_store_n(&t->signals, t->signals | THREAD_SIGNAL_KILL, __ATOMIC_RELEASE);
+    uint32_t signals = atomic_load_explicit(&t->signals, memory_order_relaxed);
+    atomic_store_explicit(&t->signals, signals | THREAD_SIGNAL_KILL, memory_order_release);
 
     if (t->state == THREAD_BLOCKED && t->interruptible) {
         thread_unblock_from_wait_queue(t, ERR_INTERRUPTED);
@@ -1108,7 +1109,8 @@ void dump_thread(const thread_t *t) {
 #endif
     dprintf(INFO, "\tentry %p, arg %p, flags 0x%x\n", t->entry, t->arg, t->flags);
     dprintf(INFO, "\twait queue %p, wait queue ret %d%s, signals %#x\n", t->blocking_wait_queue,
-            t->wait_queue_block_ret, t->interruptible ? " (interruptible)" : "", t->signals);
+            t->wait_queue_block_ret, t->interruptible ? " (interruptible)" : "",
+            atomic_load_explicit(&t->signals, memory_order_relaxed));
 #if WITH_KERNEL_VM
     dprintf(INFO, "\taspace %p\n", t->aspace);
 #endif
@@ -1263,7 +1265,8 @@ status_t wait_queue_block_etc(wait_queue_t *wait, lk_time_t timeout, uint flags)
         return ERR_TIMED_OUT;
 
     const bool interruptible = flags & WAIT_QUEUE_INTERRUPTIBLE;
-    if (interruptible && (current_thread->signals & THREAD_SIGNAL_KILL))
+    if (interruptible &&
+        (atomic_load_explicit(&current_thread->signals, memory_order_relaxed) & THREAD_SIGNAL_KILL))
         return ERR_INTERRUPTED;
 
     list_add_tail(&wait->list, &current_thread->queue_node);

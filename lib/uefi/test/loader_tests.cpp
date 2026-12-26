@@ -256,7 +256,8 @@ bool run_case(const LoaderCase &test, bool warmup) {
     // PMM counts across both measured loads, including every error path.
     if (warmup) {
         ASSERT_EQ(NO_ERROR, load_pe_blockdev(device.dev.name), "baseline warmup");
-        ASSERT_EQ(1, device.dev.ref, "warmup leaked a BIO reference");
+        ASSERT_EQ(1, atomic_load_explicit(&device.dev.ref, memory_order_relaxed),
+                  "warmup leaked a BIO reference");
     }
     const size_t before = free_pages();
     for (int run = 0; run < 2; ++run) {
@@ -265,7 +266,8 @@ bool run_case(const LoaderCase &test, bool warmup) {
         if (test.expected == ERR_BAD_STATE) {
             ASSERT_EQ(1u, device.reads, "invalid layout must fail before image reads");
         }
-        ASSERT_EQ(1, device.dev.ref, "loader leaked a BIO reference");
+        ASSERT_EQ(1, atomic_load_explicit(&device.dev.ref, memory_order_relaxed),
+                  "loader leaked a BIO reference");
         ASSERT_EQ(before, free_pages(), "loader leaked PMM pages");
     }
     END_TEST;

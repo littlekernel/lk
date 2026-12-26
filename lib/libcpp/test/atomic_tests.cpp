@@ -13,8 +13,9 @@
 #include <kernel/thread.h>
 #include <lib/unittest.h>
 
-// std::atomic rejects instantiation on targets without always-lock-free
-// atomics (e.g. 386-class x86), so there is nothing to test there.
+// These expect inline lock-free atomics. Cores without any (e.g. 386-class
+// x86) get std::atomic through lib/atomic_fallback instead, which
+// lib/libc/test/stdatomic_cxx_tests.cpp and the fallback's own tests cover.
 #if __GCC_ATOMIC_INT_LOCK_FREE == 2 && __GCC_ATOMIC_POINTER_LOCK_FREE == 2 && \
     __GCC_ATOMIC_BOOL_LOCK_FREE == 2
 

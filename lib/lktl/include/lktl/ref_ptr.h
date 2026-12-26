@@ -80,6 +80,7 @@
 // otherwise. A private destructor needs `friend class lk::ref_counted<T>;`.
 
 #include <assert.h>
+#include <atomic>
 #include <cstddef>
 #include <new>
 #include <stdint.h>
@@ -118,7 +119,7 @@ public:
 
     void add_ref() const {
         // a new reference is always copied from an existing one, which orders it
-        [[maybe_unused]] int32_t old = __atomic_fetch_add(&ref_count_, 1, __ATOMIC_RELAXED);
+        [[maybe_unused]] int32_t old = ref_count_.fetch_add(1, std::memory_order_relaxed);
         DEBUG_ASSERT_MSG(old > 0, "add_ref with count %d (unadopted or destroyed)\n", old);
     }
 
@@ -126,15 +127,13 @@ public:
     // destroyed the object.
     bool release() const {
         // release ordering: every write made under this reference happens before the destroy.
-        // fetch_add of -1, not fetch_sub: i386 and the 68000 have no atomic instructions and
-        // their arch code supplies only __atomic_fetch_add_4.
-        int32_t old = __atomic_fetch_add(&ref_count_, -1, __ATOMIC_RELEASE);
+        int32_t old = ref_count_.fetch_sub(1, std::memory_order_release);
         DEBUG_ASSERT_MSG(old > 0, "release with count %d (unadopted or destroyed)\n", old);
         if (old != 1) {
             return false;
         }
         // pairs with the release above in every other thread's last release
-        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        std::atomic_thread_fence(std::memory_order_acquire);
         T *obj = const_cast<T *>(static_cast<const T *>(this));
         if constexpr (internal::has_destroy<T>::value) {
             T::destroy(obj);
@@ -145,7 +144,7 @@ public:
     }
 
     // a snapshot for tests and debug output; another cpu may change it at any time
-    int32_t ref_count_debug() const { return __atomic_load_n(&ref_count_, __ATOMIC_RELAXED); }
+    int32_t ref_count_debug() const { return ref_count_.load(std::memory_order_relaxed); }
 
 protected:
 #if DEBUG_ASSERT_IMPLEMENTED
@@ -153,8 +152,8 @@ protected:
     // check only exists in debug builds. An object goes away either never adopted or
     // through its last release.
     ~ref_counted() {
-        DEBUG_ASSERT_MSG(ref_count_ == 0 || ref_count_ == kUnadopted,
-                         "destroyed with count %d\n", ref_count_);
+        [[maybe_unused]] int32_t count = ref_count_debug();
+        DEBUG_ASSERT_MSG(count == 0 || count == kUnadopted, "destroyed with count %d\n", count);
     }
 #else
     ~ref_counted() = default;
@@ -166,17 +165,18 @@ private:
 
     void adopt() const {
 #if DEBUG_ASSERT_IMPLEMENTED
-        DEBUG_ASSERT_MSG(ref_count_ == kUnadopted, "adopt with count %d\n", ref_count_);
-        ref_count_ = 1;
+        DEBUG_ASSERT_MSG(ref_count_debug() == kUnadopted, "adopt with count %d\n",
+                         ref_count_debug());
+        ref_count_.store(1, std::memory_order_relaxed);
 #endif
     }
 
 #if DEBUG_ASSERT_IMPLEMENTED
     // far from any count a live object reaches, and negative, so add_ref/release catch it
     static constexpr int32_t kUnadopted = INT32_MIN / 2;
-    mutable int32_t ref_count_ = kUnadopted;
+    mutable std::atomic<int32_t> ref_count_{kUnadopted};
 #else
-    mutable int32_t ref_count_ = 1;
+    mutable std::atomic<int32_t> ref_count_{1};
 #endif
 };
 

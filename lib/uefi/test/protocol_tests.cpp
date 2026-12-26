@@ -2,6 +2,7 @@
 // Use of this source code is governed by a MIT-style license in LICENSE.
 #include <lib/bio.h>
 #include <lib/unittest.h>
+#include <stdatomic.h>
 #include <uefi/boot_service.h>
 #include <uefi/guids.h>
 #include <uefi/protocol_table.h>
@@ -293,18 +294,23 @@ bool block_io_protocol() {
   }
   ASSERT_TRUE(listed, "every block device has a Block IO handle");
 
-  const int references = disk.dev.ref;
+  const int references =
+      atomic_load_explicit(&disk.dev.ref, memory_order_relaxed);
   const void *intf = nullptr;
   ASSERT_EQ(EFI_STATUS_SUCCESS,
             services.open_protocol(disk.handle(), &EFI_BLOCK_IO_PROTOCOL_GUID,
                                    &intf, nullptr, nullptr, 0));
   const auto *block_io = static_cast<const EfiBlockIoProtocol *>(intf);
   ASSERT_EQ(TestDisk::kBlockCount - 1, block_io->media->last_block);
-  ASSERT_EQ(references + 1, disk.dev.ref, "an open holds the device");
+  ASSERT_EQ(references + 1,
+            atomic_load_explicit(&disk.dev.ref, memory_order_relaxed),
+            "an open holds the device");
   ASSERT_EQ(EFI_STATUS_SUCCESS,
             services.close_protocol(disk.handle(), &EFI_BLOCK_IO_PROTOCOL_GUID,
                                     nullptr, nullptr));
-  ASSERT_EQ(references, disk.dev.ref, "the close releases it");
+  ASSERT_EQ(references,
+            atomic_load_explicit(&disk.dev.ref, memory_order_relaxed),
+            "the close releases it");
   END_TEST;
 }
 

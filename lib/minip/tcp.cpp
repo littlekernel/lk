@@ -21,7 +21,7 @@
 #include <kernel/semaphore.h>
 #include <arch/ops.h>
 #include <platform.h>
-#include <arch/atomic.h>
+#include <atomic>
 
 #define LOCAL_TRACE 0
 
@@ -73,7 +73,7 @@ typedef struct tcp_socket {
     struct list_node node;
 
     mutex_t lock;
-    volatile int ref;
+    std::atomic<int> ref;
 
     tcp_state_t state;
     ipv4_addr_t local_ip;
@@ -371,7 +371,8 @@ static const char *tcp_state_to_string(tcp_state_t state) {
 static void dump_socket(tcp_socket_t *s) {
     printf("socket %p: state %d (%s), local 0x%x:%hu, remote 0x%x:%hu, mss %u, ref %d\n",
            s, s->state, tcp_state_to_string(s->state),
-           s->local_ip, s->local_port, s->remote_ip, s->remote_port, s->mss, s->ref);
+           s->local_ip, s->local_port, s->remote_ip, s->remote_port, s->mss,
+           s->ref.load(std::memory_order_relaxed));
     if (s->state == STATE_ESTABLISHED || s->state == STATE_CLOSE_WAIT) {
         printf("\trx: wsize %u wlo %u whi %u (%u) contig %u ooo %u\n",
                s->rx_win_size, s->rx_win_low, s->rx_win_high,
@@ -441,7 +442,8 @@ out:
 
 static void add_socket_to_list(tcp_socket_t *s) {
     DEBUG_ASSERT(s);
-    DEBUG_ASSERT(s->ref > 0); // we should have implicitly bumped the ref when creating the socket
+    // we should have implicitly bumped the ref when creating the socket
+    DEBUG_ASSERT(s->ref.load(std::memory_order_relaxed) > 0);
 
     mutex_acquire(&tcp_socket_list_lock);
 
@@ -452,7 +454,7 @@ static void add_socket_to_list(tcp_socket_t *s) {
 
 static void remove_socket_from_list(tcp_socket_t *s) {
     DEBUG_ASSERT(s);
-    DEBUG_ASSERT(s->ref > 0);
+    DEBUG_ASSERT(s->ref.load(std::memory_order_relaxed) > 0);
 
     mutex_acquire(&tcp_socket_list_lock);
 
@@ -503,7 +505,7 @@ static uint16_t alloc_ephemeral_port(void) {
 static void inc_socket_ref(tcp_socket_t *s) {
     DEBUG_ASSERT(s);
 
-    __UNUSED int oldval = atomic_add(&s->ref, 1);
+    __UNUSED int oldval = s->ref.fetch_add(1, std::memory_order_relaxed);
     LTRACEF_LEVEL(2, "caller %p, thread %p, socket %p, ref now %d\n", __GET_CALLER(), get_current_thread(), s, oldval + 1);
     DEBUG_ASSERT(oldval > 0);
 }
@@ -511,7 +513,8 @@ static void inc_socket_ref(tcp_socket_t *s) {
 static bool dec_socket_ref(tcp_socket_t *s) {
     DEBUG_ASSERT(s);
 
-    int oldval = atomic_add(&s->ref, -1);
+    // release this holder's accesses to s; whoever drops the last reference acquires them
+    int oldval = s->ref.fetch_sub(1, std::memory_order_acq_rel);
     LTRACEF_LEVEL(2, "caller %p, thread %p, socket %p, ref now %d\n", __GET_CALLER(), get_current_thread(), s, oldval - 1);
 
     if (oldval == 1) {
@@ -659,7 +662,8 @@ bool tcp_input(netif_t *netif, pktbuf_t *p, uint32_t src_ip, uint32_t dst_ip) {
     }
 
     if (unlikely(tcp_debug))
-        TRACEF("got socket %p, state %d (%s), ref %d\n", s, s->state, tcp_state_to_string(s->state), s->ref);
+        TRACEF("got socket %p, state %d (%s), ref %d\n", s, s->state, tcp_state_to_string(s->state),
+               s->ref.load(std::memory_order_relaxed));
 
     /* remove the header */
     pktbuf_consume(p, header_len);
@@ -1277,7 +1281,7 @@ static status_t tcp_send_data_pktbuf(tcp_socket_t *s, pktbuf_t *p, uint32_t sequ
  * Only valid while no other reference is outstanding.
  */
 static status_t tcp_send_queued_segment(tcp_socket_t *s, pktbuf_t *q, uint32_t plen) {
-    DEBUG_ASSERT(q->ref == 1);
+    DEBUG_ASSERT(pktbuf_refs(q) == 1);
     DEBUG_ASSERT(plen > 0 && plen <= tx_seg_len(s, q));
 
     q->data = q->buffer + PKTBUF_MAX_HDR;
@@ -1556,7 +1560,7 @@ static ssize_t tcp_write_pending_data(tcp_socket_t *s) {
         uint32_t plen = tx_seg_len(s, q);
         DEBUG_ASSERT(plen > 0);
 
-        if (next == q->seq && plen <= (uint32_t)allowed && q->ref == 1) {
+        if (next == q->seq && plen <= (uint32_t)allowed && pktbuf_refs(q) == 1) {
             /* the whole segment fits the window: send the queued pktbuf */
             if (tcp_send_queued_segment(s, q, plen) < 0)
                 break;
@@ -1628,7 +1632,7 @@ static ssize_t tcp_retransmit(tcp_socket_t *s) {
 
         LTRACEF("s %p, seg %u seq %u\n", s, seg, q->seq);
 
-        if (q->ref == 1) {
+        if (pktbuf_refs(q) == 1) {
             tcp_send_queued_segment(s, q, seg);
         } else {
             tcp_send_segment_copy(s, q, q->seq, seg);
@@ -1764,11 +1768,11 @@ static void tcp_wakeup_waiters(tcp_socket_t *s) {
 }
 
 static void tcp_remote_close(tcp_socket_t *s) {
-    LTRACEF("s %p, ref %d\n", s, s->ref);
+    LTRACEF("s %p, ref %d\n", s, s->ref.load(std::memory_order_relaxed));
 
     DEBUG_ASSERT(s);
     DEBUG_ASSERT(is_mutex_held(&s->lock));
-    DEBUG_ASSERT(s->ref > 0);
+    DEBUG_ASSERT(s->ref.load(std::memory_order_relaxed) > 0);
 
     if (s->state == STATE_CLOSED)
         return;
@@ -1823,7 +1827,7 @@ static tcp_socket_t *create_tcp_socket(void) {
         return NULL;
 
     mutex_init(&s->lock);
-    s->ref = 1; // start with the ref already bumped
+    s->ref.store(1, std::memory_order_relaxed); // start with the ref already bumped
 
     s->state = STATE_CLOSED;
     s->rx_win_size = DEFAULT_RX_WINDOW_SIZE;
@@ -2190,7 +2194,8 @@ status_t tcp_close(tcp_socket_t *socket) {
     inc_socket_ref(s);
     mutex_acquire(&s->lock);
 
-    LTRACEF("socket %p, state %d (%s), ref %d\n", s, s->state, tcp_state_to_string(s->state), s->ref);
+    LTRACEF("socket %p, state %d (%s), ref %d\n", s, s->state, tcp_state_to_string(s->state),
+            s->ref.load(std::memory_order_relaxed));
 
     status_t err;
     switch (s->state) {

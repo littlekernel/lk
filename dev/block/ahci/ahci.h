@@ -6,6 +6,7 @@
 // https://opensource.org/licenses/MIT
 #pragma once
 
+#include <atomic>
 #include <dev/bus/pci.h>
 #include <kernel/spinlock.h>
 #include <kernel/thread.h>
@@ -59,7 +60,7 @@ class ahci final {
     void disk_probe_worker();
 
     // counter of configured controllers
-    static int global_count_;
+    static std::atomic<int> global_count_;
     uint unit_ = 0;
 
     // main spinlock

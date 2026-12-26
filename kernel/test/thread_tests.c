@@ -19,7 +19,7 @@
 
 #include <lk/err.h>
 #include <rand.h>
-#include <arch/atomic.h>
+#include <stdatomic.h>
 #include <kernel/event.h>
 #include <kernel/mp.h>
 #include <kernel/mutex.h>
@@ -249,12 +249,12 @@ static bool test_semaphore(void) {
 #define EVENT_WAITERS 4
 
 static event_t e;
-static volatile int event_woken;
+static _Atomic(int) event_woken;
 
 static int event_waiter(void *arg) {
     status_t err = event_wait(&e);
     if (err == NO_ERROR)
-        atomic_add(&event_woken, 1);
+        atomic_fetch_add_explicit(&event_woken, 1, memory_order_relaxed);
     return err;
 }
 
@@ -264,7 +264,7 @@ static bool test_event_static_init(void) {
     static event_t ievent = EVENT_INITIAL_VALUE(ievent, true, 0x1234);
 
     EXPECT_EQ(EVENT_MAGIC, ievent.magic, "statically initialized event magic");
-    EXPECT_TRUE(ievent.signaled, "statically initialized event is signaled");
+    EXPECT_TRUE(event_is_signaled(&ievent), "statically initialized event is signaled");
     EXPECT_EQ(0x1234u, ievent.flags, "statically initialized event flags");
 
     END_TEST;
@@ -275,7 +275,7 @@ static bool test_event_broadcast(void) {
     BEGIN_TEST;
 
     event_init(&e, false, 0);
-    event_woken = 0;
+    atomic_store_explicit(&event_woken, 0, memory_order_relaxed);
 
     thread_t *threads[EVENT_WAITERS];
     for (uint i = 0; i < countof(threads); i++) {
@@ -293,7 +293,8 @@ static bool test_event_broadcast(void) {
         EXPECT_EQ(NO_ERROR, retcode, "waiter did not wake cleanly");
     }
 
-    EXPECT_EQ(EVENT_WAITERS, event_woken, "a broadcast event must wake every waiter");
+    EXPECT_EQ(EVENT_WAITERS, atomic_load_explicit(&event_woken, memory_order_relaxed),
+              "a broadcast event must wake every waiter");
 
     event_destroy(&e);
 
@@ -310,7 +311,7 @@ static bool test_event_autounsignal(void) {
     BEGIN_TEST;
 
     event_init(&e, false, EVENT_FLAG_AUTOUNSIGNAL);
-    event_woken = 0;
+    atomic_store_explicit(&event_woken, 0, memory_order_relaxed);
 
     thread_t *threads[EVENT_WAITERS];
     for (uint i = 0; i < countof(threads); i++) {
@@ -328,7 +329,8 @@ static bool test_event_autounsignal(void) {
     /* give a wrongly woken second thread a chance to show up */
     thread_sleep(100);
 
-    EXPECT_EQ(1, event_woken, "an autounsignal event must wake exactly one waiter");
+    EXPECT_EQ(1, atomic_load_explicit(&event_woken, memory_order_relaxed),
+              "an autounsignal event must wake exactly one waiter");
 
     /* release the rest so they can be joined */
     event_destroy(&e);
@@ -336,7 +338,8 @@ static bool test_event_autounsignal(void) {
     for (uint i = 0; i < countof(threads); i++)
         thread_join(threads[i], NULL, INFINITE_TIME);
 
-    EXPECT_EQ(1, event_woken, "only one waiter may have woken with NO_ERROR");
+    EXPECT_EQ(1, atomic_load_explicit(&event_woken, memory_order_relaxed),
+              "only one waiter may have woken with NO_ERROR");
 
     END_TEST;
 }
@@ -348,13 +351,13 @@ static bool test_event_autounsignal(void) {
 #define ATOMIC_THREADS 8
 #define ATOMIC_ITERATIONS 10000
 
-static volatile int atomic_value;
+static _Atomic(int) atomic_value;
 
 static int atomic_tester(void *arg) {
     int add = (intptr_t)arg;
 
     for (int i = 0; i < ATOMIC_ITERATIONS; i++) {
-        atomic_add(&atomic_value, add);
+        atomic_fetch_add_explicit(&atomic_value, add, memory_order_relaxed);
     }
 
     return 0;
@@ -363,7 +366,7 @@ static int atomic_tester(void *arg) {
 static bool test_atomic_add(void) {
     BEGIN_TEST;
 
-    atomic_value = 0;
+    atomic_store_explicit(&atomic_value, 0, memory_order_relaxed);
 
     /* half the threads count up, half count down, by the same amount */
     thread_t *threads[ATOMIC_THREADS];
@@ -380,7 +383,7 @@ static bool test_atomic_add(void) {
     for (uint i = 0; i < countof(threads); i++)
         thread_join(threads[i], NULL, INFINITE_TIME);
 
-    EXPECT_EQ(0, atomic_value, "atomic adds did not cancel out");
+    EXPECT_EQ(0, atomic_load_explicit(&atomic_value, memory_order_relaxed), "atomic adds did not cancel out");
 
     END_TEST;
 }
@@ -479,13 +482,13 @@ static bool test_thread_pin_cpu(void) {
 #if WITH_SMP
 struct pin_cpu_update_state {
     event_t ready;
-    bool stop;
+    _Atomic(bool) stop;
 };
 
 static int pin_cpu_update_blocker(void *arg) {
     struct pin_cpu_update_state *state = arg;
     event_signal(&state->ready, false);
-    while (!__atomic_load_n(&state->stop, __ATOMIC_ACQUIRE)) {
+    while (!atomic_load_explicit(&state->stop, memory_order_acquire)) {
         arch_spinloop_pause();
     }
     return 0;
@@ -554,7 +557,7 @@ static bool test_thread_pin_cpu_update(void) {
         }
     }
 
-    __atomic_store_n(&update.stop, true, __ATOMIC_RELEASE);
+    atomic_store_explicit(&update.stop, true, memory_order_release);
     EXPECT_EQ(NO_ERROR, thread_join(blocker, NULL, INFINITE_TIME), "blocker join failed");
     event_destroy(&update.ready);
     thread_set_priority(old_priority);

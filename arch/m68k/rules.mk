@@ -48,6 +48,12 @@ endif
 
 M68K_68060SP := $(filter 68020 68030 68040 68060,$(M68K_CPU))
 
+# The 68000 and 68010 have no cas, so the compiler turns every atomic
+# read-modify-write into a libatomic call. Provide the routines ourselves.
+ifneq ($(filter 68000 68010,$(M68K_CPU)),)
+MODULE_DEPS += lib/atomic_fallback
+endif
+
 ifneq ($(M68K_68060SP),)
 MODULE_DEPS += arch/m68k/68060SP
 endif

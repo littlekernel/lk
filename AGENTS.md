@@ -21,7 +21,7 @@ LK uses a 4-layer modular build system:
    - Hardware initialization, device tree handling, platform-specific drivers
 
 4. **Architecture** (`arch/*/`) - CPU-specific low-level code (arm64, riscv, x86, etc.)
-   - MMU setup, exception handling, context switching, atomic ops
+   - MMU setup, exception handling, context switching, spinlocks
 
 ### Module System Pattern
 
@@ -336,6 +336,17 @@ derive from `lk::list_hook<>` and use `lk::list<T>` / `lk::list_view<T>` from `l
 (module `lib/lktl`) instead of embedding a node: `containerof()` is `offsetof()`, which is
 undefined for a non-standard-layout class (virtuals, mixed access). `LK_LIST_MEMBER_TRAITS`
 covers C structs. See `docs/list.md`.
+
+#### Atomics
+
+C uses `_Atomic(T)` with the `atomic_*_explicit()` functions from `<stdatomic.h>`, C++ uses
+`std::atomic<T>`. A header shared with C++ spells the type `_Atomic(T)` and uses only the free
+functions; `lib/libc`'s `<stdatomic.h>` maps it onto `std::atomic<T>` for C++, with the same
+layout and the implicit seq_cst conversion and operators deleted. Raw `__atomic_*` builtins are
+for memory that is not an atomic object (page table entries, bitmaps, device-shared memory).
+Always pass the memory order. gcc's C `atomic_fetch_add()` on an atomic pointer counts bytes, not
+elements, so don't use it. Cores without atomic instructions (armv6-m, 68000/68010, 386) get the
+library routines from `lib/atomic_fallback`. See `docs/atomics.md`.
 
 #### Callbacks in C++
 

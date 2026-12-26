@@ -156,7 +156,7 @@ See [`event.h`](../kernel/include/kernel/event.h) implementation details.
 ```c
 typedef struct event {
     uint32_t magic;     // Magic number for validation
-    uint32_t signaled;  // Current signal state, accessed atomically
+    _Atomic(uint32_t) signaled;  // Current signal state, written under the thread lock
     uint flags;         // Behavior flags
     wait_queue_t wait;  // Wait queue for blocked threads
 } event_t;
@@ -185,6 +185,7 @@ status_t event_wait_timeout(event_t *e, lk_time_t timeout);
 status_t event_wait_etc(event_t *e, lk_time_t timeout, uint flags);  // WAIT_QUEUE_* flags
 int event_signal(event_t *e, bool reschedule);        // Returns number of threads woken
 status_t event_unsignal(event_t *e);
+bool event_is_signaled(const event_t *e);            // Acquire load, no waiting
 bool event_initialized(event_t *e);
 ```
 

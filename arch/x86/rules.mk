@@ -164,6 +164,9 @@ ifeq ($(CPU),legacy)
 ARCH_COMPILEFLAGS += -march=i386
 ARCH_OPTFLAGS ?= -Os
 GLOBAL_DEFINES += X86_LEGACY=1
+# the 386 has no cmpxchg or xadd, so the compiler turns atomic
+# read-modify-writes into libatomic calls. Provide the routines ourselves.
+MODULE_DEPS += lib/atomic_fallback
 else ifeq ($(SUBARCH),x86-32)
 ARCH_COMPILEFLAGS += -march=i686
 ARCH_OPTFLAGS ?= -O2

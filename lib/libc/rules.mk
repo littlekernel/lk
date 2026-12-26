@@ -6,6 +6,9 @@ MODULE_DEPS := \
 	lib/heap \
 	lib/io
 
+# <stdatomic.h> maps _Atomic(T) onto std::atomic<T> for C++
+MODULE_DEPS += lib/libcpp
+
 MODULE_SRCS += \
 	$(LOCAL_DIR)/abort.c \
 	$(LOCAL_DIR)/atexit.c \
