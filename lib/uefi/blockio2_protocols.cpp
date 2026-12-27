@@ -194,4 +194,6 @@ __WEAK EfiStatus open_async_block_device(EfiHandle handle, const void** intf) {
 }
 
 UEFI_DEFAULT_PROTOCOL(EFI_BLOCK_IO2_PROTOCOL_GUID,
-                      .open = open_async_block_device);
+                      .open = open_async_block_device,
+                      .close = close_block_device,
+                      .list_handles = list_block_devices);

@@ -191,23 +191,38 @@ bool protocols_from_platform_functions() {
                                      nullptr, 0));
     ASSERT_TRUE(opened == protocol.interface,
                 "OpenProtocol returns the platform's interface");
-    ASSERT_EQ(EFI_STATUS_UNSUPPORTED,
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
               services.close_protocol(handle, protocol.guid, nullptr, nullptr));
+    ASSERT_EQ(EFI_STATUS_UNSUPPORTED,
+              services.open_protocol(kAnyHandle, protocol.guid, &opened,
+                                     nullptr, nullptr, 0));
+    ASSERT_EQ(EFI_STATUS_NOT_FOUND,
+              services.close_protocol(kAnyHandle, protocol.guid, nullptr,
+                                      nullptr));
   }
   END_TEST;
 }
 
 bool dt_fixup_protocol() {
   BEGIN_TEST;
-  setup_heap();
-  DEFER { reset_heap(); };
   const auto *fixup = locate<EfiDtFixupProtocol>(EFI_DT_FIXUP_PROTOCOL_GUID);
   ASSERT_NONNULL(fixup);
   ASSERT_EQ(EFI_DT_FIXUP_PROTOCOL_REVISION, fixup->revision);
   ASSERT_TRUE(fixup->fixup == efi_dt_fixup);
+  ASSERT_TRUE(locate<EfiDtFixupProtocol>(EFI_DT_FIXUP_PROTOCOL_GUID) == fixup,
+              "DT fixup returns a single static interface");
 
   const EfiBootService services = boot_services();
+  EfiHandle handle = nullptr;
+  size_t size = sizeof(handle);
   ASSERT_EQ(EFI_STATUS_SUCCESS,
+            services.locate_handle(kLocateByProtocol,
+                                   &EFI_DT_FIXUP_PROTOCOL_GUID, nullptr, &size,
+                                   &handle));
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
+            services.close_protocol(handle, &EFI_DT_FIXUP_PROTOCOL_GUID,
+                                    nullptr, nullptr));
+  ASSERT_EQ(EFI_STATUS_NOT_FOUND,
             services.close_protocol(kAnyHandle, &EFI_DT_FIXUP_PROTOCOL_GUID,
                                     nullptr, nullptr));
   END_TEST;
@@ -215,8 +230,6 @@ bool dt_fixup_protocol() {
 
 bool os_configuration_protocol() {
   BEGIN_TEST;
-  setup_heap();
-  DEFER { reset_heap(); };
   const auto *config = locate<GblEfiOsConfigurationProtocol>(
       GBL_EFI_OS_CONFIGURATION_PROTOCOL_GUID);
   ASSERT_NONNULL(config);
@@ -225,18 +238,22 @@ bool os_configuration_protocol() {
   ASSERT_TRUE(config->select_device_trees == select_device_trees);
   ASSERT_TRUE(config->select_fit_configuration == select_fit_configuration);
   ASSERT_TRUE(config->fixup_kernel_commandline == fixup_kernel_commandline);
+  ASSERT_TRUE(locate<GblEfiOsConfigurationProtocol>(
+                  GBL_EFI_OS_CONFIGURATION_PROTOCOL_GUID) == config,
+              "OS configuration returns a single static interface");
   END_TEST;
 }
 
 bool timestamp_protocol() {
   BEGIN_TEST;
-  setup_heap();
-  DEFER { reset_heap(); };
   const auto *timestamp =
       locate<EfiTimestampProtocol>(EFI_TIMESTAMP_PROTOCOL_GUID);
   ASSERT_NONNULL(timestamp);
   ASSERT_TRUE(timestamp->get_timestamp == get_timestamp);
   ASSERT_TRUE(timestamp->get_properties == get_timestamp_properties);
+  ASSERT_TRUE(locate<EfiTimestampProtocol>(EFI_TIMESTAMP_PROTOCOL_GUID) ==
+                  timestamp,
+              "timestamp returns a single static interface");
   END_TEST;
 }
 
@@ -422,15 +439,36 @@ bool block_io2_protocol() {
   TestDisk disk;
   ASSERT_NONNULL(disk.handle());
   const EfiBootService services = boot_services();
+
+  size_t num_handles = 0;
+  EfiHandle *handles = nullptr;
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
+            services.locate_handle_buffer(kLocateByProtocol,
+                                          &EFI_BLOCK_IO2_PROTOCOL_GUID, nullptr,
+                                          &num_handles, &handles));
+  bool listed = false;
+  for (size_t i = 0; i < num_handles; i++) {
+    listed = listed || handles[i] == disk.handle();
+  }
+  ASSERT_TRUE(listed, "every block device has a Block IO 2 handle");
+
+  const int references =
+      atomic_load_explicit(&disk.dev.ref, memory_order_relaxed);
   const void *intf = nullptr;
   ASSERT_EQ(EFI_STATUS_SUCCESS,
             services.open_protocol(disk.handle(), &EFI_BLOCK_IO2_PROTOCOL_GUID,
                                    &intf, nullptr, nullptr, 0));
   const auto *block_io2 = static_cast<const EfiBlockIo2Protocol *>(intf);
   ASSERT_EQ(TestDisk::kBlockCount - 1, block_io2->media->last_block);
-  ASSERT_EQ(EFI_STATUS_UNSUPPORTED,
+  ASSERT_EQ(references + 1,
+            atomic_load_explicit(&disk.dev.ref, memory_order_relaxed),
+            "an open holds the device");
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
             services.close_protocol(disk.handle(), &EFI_BLOCK_IO2_PROTOCOL_GUID,
                                     nullptr, nullptr));
+  ASSERT_EQ(references,
+            atomic_load_explicit(&disk.dev.ref, memory_order_relaxed),
+            "the close releases it");
   END_TEST;
 }
 
@@ -441,6 +479,21 @@ bool erase_block_protocol() {
   TestDisk disk;
   ASSERT_NONNULL(disk.handle());
   const EfiBootService services = boot_services();
+
+  size_t num_handles = 0;
+  EfiHandle *handles = nullptr;
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
+            services.locate_handle_buffer(kLocateByProtocol,
+                                          &EFI_ERASE_BLOCK_PROTOCOL_GUID,
+                                          nullptr, &num_handles, &handles));
+  bool listed = false;
+  for (size_t i = 0; i < num_handles; i++) {
+    listed = listed || handles[i] == disk.handle();
+  }
+  ASSERT_TRUE(listed, "every block device has an Erase Block handle");
+
+  const int references =
+      atomic_load_explicit(&disk.dev.ref, memory_order_relaxed);
   const void *intf = nullptr;
   ASSERT_EQ(EFI_STATUS_SUCCESS,
             services.open_protocol(disk.handle(),
@@ -448,10 +501,16 @@ bool erase_block_protocol() {
                                    nullptr, nullptr, 0));
   const auto *erase_block = static_cast<const EfiEraseBlockProtocol *>(intf);
   ASSERT_EQ(EFI_ERASE_BLOCK_PROTOCOL_REVISION, erase_block->revision);
-  ASSERT_EQ(EFI_STATUS_UNSUPPORTED,
+  ASSERT_EQ(references + 1,
+            atomic_load_explicit(&disk.dev.ref, memory_order_relaxed),
+            "an open holds the device");
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
             services.close_protocol(disk.handle(),
                                     &EFI_ERASE_BLOCK_PROTOCOL_GUID, nullptr,
                                     nullptr));
+  ASSERT_EQ(references,
+            atomic_load_explicit(&disk.dev.ref, memory_order_relaxed),
+            "the close releases it");
   END_TEST;
 }
 
@@ -485,10 +544,19 @@ bool platform_withholds_default() {
 bool open_without_interface_pointer() {
   BEGIN_TEST;
   const EfiBootService services = boot_services();
+  EfiHandle handle = nullptr;
+  size_t size = sizeof(handle);
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
+            services.locate_handle(kLocateByProtocol,
+                                   &UEFI_TEST_PLATFORM_FIRST_GUID, nullptr,
+                                   &size, &handle));
   ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
-            services.open_protocol(kAnyHandle, &UEFI_TEST_PLATFORM_FIRST_GUID,
+            services.open_protocol(handle, &UEFI_TEST_PLATFORM_FIRST_GUID,
                                    nullptr, nullptr, nullptr, 0));
   ASSERT_EQ(EFI_STATUS_SUCCESS,
+            services.open_protocol(handle, &UEFI_TEST_PLATFORM_FIRST_GUID,
+                                   nullptr, nullptr, nullptr, kTestProtocol));
+  ASSERT_EQ(EFI_STATUS_UNSUPPORTED,
             services.open_protocol(kAnyHandle, &UEFI_TEST_PLATFORM_FIRST_GUID,
                                    nullptr, nullptr, nullptr, kTestProtocol));
   ASSERT_EQ(EFI_STATUS_UNSUPPORTED,
@@ -499,21 +567,46 @@ bool open_without_interface_pointer() {
             services.open_protocol(nullptr, &UEFI_TEST_PLATFORM_FIRST_GUID,
                                    &opened, nullptr, nullptr, 0));
   ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
-            services.open_protocol(kAnyHandle, nullptr, &opened, nullptr,
-                                   nullptr, 0));
+            services.open_protocol(handle, nullptr, &opened, nullptr, nullptr,
+                                   0));
+  ASSERT_EQ(EFI_STATUS_UNSUPPORTED,
+            services.open_protocol(kAnyHandle, &UEFI_TEST_PLATFORM_FIRST_GUID,
+                                   &opened, nullptr, nullptr, 0));
   void *handled = nullptr;
   ASSERT_EQ(EFI_STATUS_SUCCESS,
-            services.handle_protocol(kAnyHandle, &UEFI_TEST_PLATFORM_FIRST_GUID,
+            services.handle_protocol(handle, &UEFI_TEST_PLATFORM_FIRST_GUID,
                                      &handled));
   ASSERT_TRUE(handled == &platform_interface);
+  ASSERT_EQ(EFI_STATUS_UNSUPPORTED,
+            services.handle_protocol(kAnyHandle, &UEFI_TEST_PLATFORM_FIRST_GUID,
+                                     &handled));
   ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
             services.handle_protocol(nullptr, &UEFI_TEST_PLATFORM_FIRST_GUID,
                                      &handled));
   ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
-            services.handle_protocol(kAnyHandle, nullptr, &handled));
+            services.handle_protocol(handle, nullptr, &handled));
   ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
-            services.handle_protocol(kAnyHandle, &UEFI_TEST_PLATFORM_FIRST_GUID,
+            services.handle_protocol(handle, &UEFI_TEST_PLATFORM_FIRST_GUID,
                                      nullptr));
+  ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
+            services.close_protocol(nullptr, &UEFI_TEST_PLATFORM_FIRST_GUID,
+                                    nullptr, nullptr));
+  ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
+            services.close_protocol(handle, nullptr, nullptr, nullptr));
+  ASSERT_EQ(EFI_STATUS_NOT_FOUND,
+            services.close_protocol(kAnyHandle, &UEFI_TEST_PLATFORM_FIRST_GUID,
+                                    nullptr, nullptr));
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
+            services.close_protocol(handle, &UEFI_TEST_PLATFORM_FIRST_GUID,
+                                    nullptr, nullptr));
+  size = sizeof(handle);
+  ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
+            services.locate_handle(kLocateByProtocol, nullptr, nullptr, &size,
+                                   &handle));
+  ASSERT_EQ(EFI_STATUS_UNSUPPORTED,
+            services.locate_handle(EFI_LOCATE_HANDLE_SEARCH_TYPE_ALL_HANDLES,
+                                   &UEFI_TEST_PLATFORM_FIRST_GUID, nullptr,
+                                   &size, &handle));
   END_TEST;
 }
 

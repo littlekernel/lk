@@ -35,7 +35,8 @@ struct UefiProtocolOps {
   // A protocol that devices carry: opens it on `handle`.
   EfiStatus (*open)(EfiHandle handle, const void **intf) = nullptr;
 
-  // CloseProtocol(). Without it, closing the protocol is unsupported.
+  // CloseProtocol(). Without it, closing a provided protocol succeeds as a
+  // no-op, and closing an unprovided one returns EFI_STATUS_UNSUPPORTED.
   EfiStatus (*close)(EfiHandle handle) = nullptr;
 
   // LocateHandle() for a protocol with `open`: the handles that carry it.

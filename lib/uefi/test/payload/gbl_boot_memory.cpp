@@ -27,9 +27,9 @@ void test_gbl_boot_memory() {
     return;
   }
   DEFER {
-    KNOWN_GAP_EQ(EFI_STATUS_SUCCESS,
-                 bs()->close_protocol(handle, &GBL_EFI_BOOT_MEMORY_PROTOCOL_GUID,
-                                      g_image, nullptr));
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              bs()->close_protocol(handle, &GBL_EFI_BOOT_MEMORY_PROTOCOL_GUID,
+                                   g_image, nullptr));
   };
 
   ASSERT_EQ(1, GBL_PROTOCOL_MAJOR_REV(boot_memory->revision));

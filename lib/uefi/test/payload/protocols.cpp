@@ -100,16 +100,32 @@ void test_protocols() {
   ASSERT_TRUE(opened != nullptr);
   void *handled = nullptr;
   ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->handle_protocol(handle, guid, &handled));
-  ASSERT_TRUE(handled != nullptr);
+  ASSERT_EQ(opened, handled);
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
+            bs()->close_protocol(handle, guid, g_image, nullptr));
+  ASSERT_EQ(EFI_STATUS_UNSUPPORTED,
+            bs()->open_protocol(g_image, guid, &opened, g_image, nullptr,
+                                kByHandle));
+  ASSERT_EQ(EFI_STATUS_NOT_FOUND,
+            bs()->close_protocol(g_image, guid, g_image, nullptr));
   ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
             bs()->open_protocol(nullptr, guid, &opened, g_image, nullptr,
                                 kByHandle));
+  ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
+            bs()->close_protocol(nullptr, guid, g_image, nullptr));
+  ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
+            bs()->close_protocol(handle, nullptr, g_image, nullptr));
   size = sizeof(unused);
   ASSERT_EQ(EFI_STATUS_NOT_FOUND,
             bs()->locate_handle(kByProtocol, &kNoProtocol, nullptr, &size,
                                 &unused));
   ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
+            bs()->locate_handle(kByProtocol, nullptr, nullptr, &size, &unused));
+  ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
             bs()->locate_handle(kByProtocol, guid, nullptr, nullptr, &unused));
+  ASSERT_EQ(EFI_STATUS_UNSUPPORTED,
+            bs()->locate_handle(EFI_LOCATE_HANDLE_SEARCH_TYPE_ALL_HANDLES, guid,
+                                nullptr, &size, &unused));
 
   // LocateHandleBuffer() allocates the list, for the caller to free.
   size_t count = 0;
