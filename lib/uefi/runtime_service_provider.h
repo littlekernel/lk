@@ -15,11 +15,10 @@
  *
  */
 
-#ifndef __RUNTIME_SERVICE_PROVIDER_
-#define __RUNTIME_SERVICE_PROVIDER_
+#pragma once
 
+#include <platform.h>
 #include <uefi/runtime_service.h>
 
 void setup_runtime_service_table(EfiRuntimeService *service);
-
-#endif
+platform_halt_action efi_reset_type_to_halt_action(EfiResetType reset_type);

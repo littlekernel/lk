@@ -126,10 +126,22 @@ EfiStatus SetVariable(const uint16_t* VariableName, const EfiGuid* VendorGuid,
 
 void ResetSystem(EfiResetType ResetType, EfiStatus ResetStatus,
                  size_t DataSize, void *ResetData) {
-  platform_halt(HALT_ACTION_REBOOT, HALT_REASON_SW_RESET);
+  platform_halt(efi_reset_type_to_halt_action(ResetType), HALT_REASON_SW_RESET);
 }
 
 }  // namespace
+
+platform_halt_action efi_reset_type_to_halt_action(EfiResetType reset_type) {
+  switch (reset_type) {
+    case EFI_RESET_TYPE_SHUTDOWN:
+      return HALT_ACTION_SHUTDOWN;
+    case EFI_RESET_TYPE_COLD:
+    case EFI_RESET_TYPE_WARM:
+    case EFI_RESET_TYPE_PLATFORM_SPECIFIC:
+    default:
+      return HALT_ACTION_REBOOT;
+  }
+}
 
 void setup_runtime_service_table(EfiRuntimeService *service) {
   service->get_variable = GetVariable;

@@ -9,6 +9,7 @@ MODULE_SRCS += $(LOCAL_DIR)/events_tests.cpp
 MODULE_SRCS += $(LOCAL_DIR)/debug_support_tests.cpp
 MODULE_SRCS += $(LOCAL_DIR)/image_permissions_tests.cpp
 MODULE_SRCS += $(LOCAL_DIR)/protocol_tests.cpp
+MODULE_SRCS += $(LOCAL_DIR)/runtime_service_tests.cpp
 MODULE_DEFINES += LOCAL_DIR=\"$(LOCAL_DIR)\"
 MODULE_SRCDEPS += $(LOCAL_DIR)/../helloworld_aa64.efi
 
