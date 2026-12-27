@@ -855,6 +855,44 @@ static bool rst_on_closed_port(void) {
     END_TEST;
 }
 
+/* One connection's local port must not give away the next one's. Connecting to a port nobody
+ * listens on fails at once, and the SYN in the capture ring has the port that was picked. */
+static bool ephemeral_ports(void) {
+    BEGIN_TEST;
+
+    const netif_t *n = testnetif_get();
+
+    enum { CONNECTIONS = 4 };
+    uint16_t ports[CONNECTIONS];
+    for (uint i = 0; i < CONNECTIONS; i++) {
+        testnetif_configure(NULL);
+
+        tcp_socket_t *sock = NULL;
+        EXPECT_EQ(ERR_CHANNEL_CLOSED,
+                  tcp_connect(&sock, n->ipv4_addr, TCP_TEST_PORT_BASE + 17), "");
+        ASSERT_NONNULL(sock, "");
+        EXPECT_EQ(NO_ERROR, tcp_close(sock), "");
+
+        struct inject_frame syn;
+        ASSERT_TRUE(wait_for_tcp_frame(n->mac_address, 0x02 /* SYN */, 2000, &syn), "no SYN");
+        ports[i] = ntohs(syn.tcp.source_port);
+        EXPECT_GE(ports[i], 49152, "outside of the dynamic range");
+    }
+
+    /* any one pair can be neighbors by chance, but not all of them */
+    uint sequential = 0;
+    for (uint i = 1; i < CONNECTIONS; i++) {
+        if (((ports[i] - ports[i - 1]) & 0x3fff) <= 1) {
+            sequential++;
+        }
+    }
+    EXPECT_LT(sequential, CONNECTIONS - 1U, "ports count up");
+
+    testnetif_configure(NULL);
+
+    END_TEST;
+}
+
 static int connect_peer_worker(void *arg) {
     struct connect_result *res = (struct connect_result *)arg;
     res->err = tcp_connect(&res->sock, IPV4(10, 99, 0, 99), res->port);
@@ -1001,6 +1039,7 @@ RUN_TEST(close_with_unacked_data)
 RUN_TEST(fast_retransmit)
 RUN_TEST(congestion_window)
 RUN_TEST(rst_on_closed_port)
+RUN_TEST(ephemeral_ports)
 RUN_TEST(connect_then_remote_close)
 RUN_TEST(ipv4_input_validation)
 END_TEST_CASE(tcp_tests)
