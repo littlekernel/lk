@@ -230,8 +230,11 @@ contract: VA and PA are contiguous and identical. The helper reuses
 `paddr_to_kvaddr()` for these RAM buffers, relying on their existing contiguous
 kernel direct mapping. Kernel VAs are passed through unchanged; no page-table
 walk, bounce buffer or temporary mapping is needed. The caller must retain the
-buffer until I/O completes. This conversion does not pin pages or add an
-async-I/O drain to UEFI teardown.
+buffer until I/O completes; this conversion does not pin pages. In-flight
+`BlockIo2` asynchronous reads are drained (5 s no-progress timeout) on
+`FlushBlocksEx()`, `ExitBootServices()` (failing with `EFI_STATUS_DEVICE_ERROR`
+on timeout), and UEFI image teardown (panicking on timeout rather than freeing
+buffers and events underneath live I/O).
 
 ## Image write/execute permissions
 
