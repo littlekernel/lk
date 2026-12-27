@@ -6,8 +6,8 @@
  * https://opensource.org/licenses/MIT
  */
 
-/* Tests for the DHCP option parser, run against canned option blobs. No
- * network, no server, no interface required.
+/* Tests for the DHCP option parser and for which replies the client accepts,
+ * run against canned messages. No network, no server, no interface required.
  */
 
 #include <lib/unittest.h>
@@ -151,9 +151,51 @@ static bool hostile_options(void) {
     END_TEST;
 }
 
+static bool reply_matching(void) {
+    BEGIN_TEST;
+
+    /* where the fields are in a message (RFC 2131), and the size of its fixed part */
+    enum { XID = 4, CHADDR = 28, FIXED_LEN = 240 };
+
+    static const uint8_t mac[6] = { 0x02, 0x00, 0x00, 0x99, 0x00, 0x01 };
+    const uint32_t xid = 0x12345678;
+
+    /* an offer from a server that copied both fields from the discover */
+    static uint8_t msg[FIXED_LEN + 4] __ALIGNED(4);
+    memset(msg, 0, sizeof(msg));
+    memcpy(msg, (const uint8_t[]){ 2 /* BOOTREPLY */, 1, 6 }, 3);
+    memcpy(msg + XID, &xid, sizeof(xid));
+    memcpy(msg + CHADDR, mac, sizeof(mac));
+    memcpy(msg + FIXED_LEN, (const uint8_t[]){ 53, 1, 2, 255 }, 4);
+
+    EXPECT_TRUE(dhcp_reply_matches(msg, sizeof(msg), xid, mac), "our own reply");
+    EXPECT_TRUE(dhcp_reply_matches(msg, FIXED_LEN, xid, mac), "no options");
+
+    /* the right mac address with another transaction id, off in any one byte */
+    for (uint i = 0; i < sizeof(xid); i++) {
+        msg[XID + i] ^= 1;
+        EXPECT_FALSE(dhcp_reply_matches(msg, sizeof(msg), xid, mac), "another transaction");
+        msg[XID + i] ^= 1;
+    }
+
+    /* the right transaction id with another mac address */
+    msg[CHADDR + 5] ^= 1;
+    EXPECT_FALSE(dhcp_reply_matches(msg, sizeof(msg), xid, mac), "another client");
+    msg[CHADDR + 5] ^= 1;
+
+    /* the fixed part is cut short */
+    EXPECT_FALSE(dhcp_reply_matches(msg, FIXED_LEN - 1, xid, mac), "truncated");
+    EXPECT_FALSE(dhcp_reply_matches(NULL, 0, xid, mac), "empty");
+
+    EXPECT_TRUE(dhcp_reply_matches(msg, sizeof(msg), xid, mac), "unchanged again");
+
+    END_TEST;
+}
+
 BEGIN_TEST_CASE(dhcp_tests)
 RUN_TEST(basic_options)
 RUN_TEST(multiple_servers_and_padding)
 RUN_TEST(classless_static_routes)
 RUN_TEST(hostile_options)
+RUN_TEST(reply_matching)
 END_TEST_CASE(dhcp_tests)

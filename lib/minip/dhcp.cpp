@@ -227,9 +227,7 @@ void dhcp::udp_callback(void *data, size_t sz, uint32_t srcip, uint16_t srcport)
         }
     }
 
-    if (sz < sizeof(dhcp_msg)) return;
-
-    if (memcmp(msg->chaddr, netif_->mac_address, sizeof(netif_->mac_address))) return;
+    if (!dhcp_reply_matches(data, sz, xid_, netif_->mac_address)) return;
 
 #if TRACE_DHCP
     printf("received DHCP op %d, len %zu, from p %d, ip=", msg->opcode, sz, srcport);
@@ -360,9 +358,25 @@ status_t dhcp::start(netif_t *netif) {
 
 } // anonymous namespace
 
+/* Whether a message answers one this client sent: it has the interface's MAC
+ * address and the transaction id of the client's own messages. xid is in the
+ * byte order it is sent in, which a server copies as is.
+ */
+bool dhcp_reply_matches(const void *_msg, size_t len, uint32_t xid, const uint8_t mac[6]) {
+    DEBUG_ASSERT(_msg || len == 0);
+    DEBUG_ASSERT(mac);
+
+    const dhcp_msg *msg = (const dhcp_msg *)_msg;
+
+    if (len < sizeof(*msg)) return false;
+
+    return msg->xid == xid && memcmp(msg->chaddr, mac, 6) == 0;
+}
+
 /* Walk the option area of a DHCP message, picking out the handful of options
  * minip acts on. Kept out of the state machine (and out of the anonymous
- * namespace) so it can be fed canned blobs by the unit tests.
+ * namespace), like dhcp_reply_matches(), so it can be fed canned blobs by the
+ * unit tests.
  *
  * Addresses are assembled with IPV4_PACK() rather than copied in as four
  * raw bytes: an ipv4_addr_t holds the first octet in its low byte, which on

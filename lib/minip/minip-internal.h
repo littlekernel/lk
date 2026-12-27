@@ -184,6 +184,8 @@ typedef struct dhcp_options {
 } dhcp_options_t;
 
 void dhcp_parse_options(const void *options, size_t len, dhcp_options_t *out);
+/* true if msg is a complete reply to what was sent with this xid from this mac address */
+bool dhcp_reply_matches(const void *msg, size_t len, uint32_t xid, const uint8_t mac[6]);
 
 // dns (dns.cpp)
 #define DNS_TYPE_A      1
