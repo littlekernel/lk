@@ -1,5 +1,9 @@
 name: "Push Notification"
-on: [push, pull_request, create]
+on:
+  push:
+  pull_request:
+    types: [opened]
+  create:
 
 # Only talks to IRC; never touches the repo or the API.
 permissions: {}
@@ -32,7 +36,7 @@ jobs:
           nickname: lk-github
           notice: false
           message: |
-            ${{ github.actor }} opened PR ${{ github.event.html_url }}
+            ${{ github.actor }} opened PR ${{ github.event.pull_request.html_url }}
       - name: irc tag created
         uses: rectalogic/notify-irc@v1
         if: github.event_name == 'create' && github.event.ref_type == 'tag'
