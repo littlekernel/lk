@@ -87,6 +87,14 @@ static bool seed_csr_accessible(void) {
     return ok;
 }
 
+static void check_seed_csr(void) {
+    if (riscv_feature_test(RISCV_FEAT_ZKR) && !seed_csr_accessible()) {
+        dprintf(INFO, "riscv: hart %u has no access to the zkr seed csr, ignoring it\n",
+                riscv_current_hart());
+        clear_feature(RISCV_FEAT_ZKR);
+    }
+}
+
 void riscv_set_isa_string(const char *str) {
     LTRACEF("%s\n", str);
 
@@ -166,10 +174,13 @@ feat_d:
         }
     }
 
-    if (riscv_feature_test(RISCV_FEAT_ZKR) && !seed_csr_accessible()) {
-        dprintf(INFO, "riscv: no access to the zkr seed csr, ignoring it\n");
-        clear_feature(RISCV_FEAT_ZKR);
-    }
+    check_seed_csr();
+}
+
+// The features come from the device tree as if all harts were the same. Take back what this one
+// can't do, before it runs any thread.
+void riscv_feature_init_secondary(void) {
+    check_seed_csr();
 }
 
 void riscv_feature_early_init(void) {

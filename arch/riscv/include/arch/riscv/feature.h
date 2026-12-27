@@ -61,5 +61,6 @@ const char *riscv_feature_to_string(enum riscv_feature feature);
 
 void riscv_feature_early_init(void);
 void riscv_feature_init(void);
+void riscv_feature_init_secondary(void);
 
 __END_CDECLS

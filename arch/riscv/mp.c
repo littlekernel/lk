@@ -23,6 +23,7 @@
 #include <arch/ops.h>
 #include <arch/mp.h>
 #include <arch/riscv/clint.h>
+#include <arch/riscv/feature.h>
 
 #include "riscv_priv.h"
 
@@ -139,6 +140,8 @@ void riscv_secondary_entry(uint hart_id, uint __unused, uint cpu_id) {
     // let the mmu code configure per cpu bits
     riscv_mmu_init_secondaries();
 #endif
+
+    riscv_feature_init_secondary();
 
     // Get us into thread context and run the initial secondary cpu init routines
     lk_secondary_cpu_entry_early();
