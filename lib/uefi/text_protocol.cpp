@@ -20,6 +20,9 @@
 
 EfiStatus output_string(struct EfiSimpleTextOutputProtocol *self,
                         uint16_t *string) {
+  if (string == nullptr) {
+    return EFI_STATUS_INVALID_PARAMETER;
+  }
   char buffer[512];
   size_t i = 0;
   while (string[i]) {
@@ -44,6 +47,9 @@ EfiStatus reset(struct EfiSimpleTextOutputProtocol *self,
 
 EfiStatus test_string(struct EfiSimpleTextOutputProtocol *self,
                       uint16_t *string) {
+  if (string == nullptr) {
+    return EFI_STATUS_INVALID_PARAMETER;
+  }
   return EFI_STATUS_SUCCESS;
 }
 

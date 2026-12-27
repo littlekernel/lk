@@ -22,6 +22,6 @@
 
 EfiSimpleTextOutputProtocol get_text_output_protocol();
 EfiStatus output_string(struct EfiSimpleTextOutputProtocol *self,
-                        char16_t *string);
+                        uint16_t *string);
 
 #endif

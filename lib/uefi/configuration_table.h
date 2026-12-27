@@ -26,6 +26,7 @@ struct linux_efi_random_seed {
   uint8_t bits[];
 };
 
-void setup_configuration_table(EfiSystemTable *system_table, EfiConfigurationTable *configuration_table);
+EfiStatus setup_configuration_table(EfiSystemTable *system_table,
+                                    EfiConfigurationTable *configuration_table);
 
 #endif
