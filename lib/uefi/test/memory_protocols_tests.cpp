@@ -220,10 +220,101 @@ bool memory_map_uses_efi_page_size() {
     END_TEST;
 }
 
+bool allocate_pages_types_and_pool_guards() {
+    BEGIN_TEST;
+    reset_heap();
+    const size_t before = free_page_count();
+    DEFER { reset_heap(); };
+
+    // Invalid sizes return nullptr without leaking PMM pages.
+    ASSERT_NULL(alloc_page(0), "zero-byte alloc_page rejected");
+    ASSERT_NULL(alloc_page(SIZE_MAX), "overflowing alloc_page rejected");
+    // free_pool(nullptr) must not lazily allocate the 300 MiB UEFI heap.
+    ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER, free_pool(nullptr),
+              "free_pool rejects null");
+    ASSERT_EQ(before, free_page_count(),
+              "invalid alloc_page/free_pool allocate no pages");
+
+    ASSERT_NONNULL(set_boot_aspace(), "UEFI address space");
+
+    EfiPhysicalAddr addr = 0;
+    ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
+              allocate_pages(EFI_ALLOCATOR_TYPE_MAX_ALLOCATE_TYPE,
+                             EFI_MEMORY_TYPE_LOADER_DATA, 1, &addr),
+              "invalid allocator type rejected");
+
+    // ALLOCATE_ADDRESS is unsupported and must leave *memory untouched.
+    addr = 0x42000000;
+    ASSERT_EQ(EFI_STATUS_UNSUPPORTED,
+              allocate_pages(EFI_ALLOCATOR_TYPE_ALLOCATE_ADDRESS,
+                             EFI_MEMORY_TYPE_LOADER_DATA, 1, &addr),
+              "ALLOCATE_ADDRESS returns UNSUPPORTED");
+    ASSERT_EQ(static_cast<EfiPhysicalAddr>(0x42000000), addr,
+              "unsupported ALLOCATE_ADDRESS leaves *memory untouched");
+
+    // ALLOCATE_MAX_ADDRESS enforces the caller's actual upper bound rather than
+    // rejecting every address under 4 GiB.
+    EfiPhysicalAddr too_small = PAGE_SIZE - 1;
+    ASSERT_EQ(EFI_STATUS_OUT_OF_RESOURCES,
+              allocate_pages(EFI_ALLOCATOR_TYPE_ALLOCATE_MAX_ADDRESS,
+                             EFI_MEMORY_TYPE_LOADER_DATA, 1, &too_small),
+              "max address smaller than one page rejected");
+
+    EfiPhysicalAddr below_ram = 0x10000;
+    ASSERT_EQ(EFI_STATUS_OUT_OF_RESOURCES,
+              allocate_pages(EFI_ALLOCATOR_TYPE_ALLOCATE_MAX_ADDRESS,
+                             EFI_MEMORY_TYPE_LOADER_DATA, 1, &below_ram),
+              "max address below RAM returns OUT_OF_RESOURCES");
+
+    // Pick the top of the highest PMM arena (below 4 GiB on QEMU arm64).
+    EfiPhysicalAddr arena_top = 0;
+    pmm_arena_t *arena;
+    list_for_every_entry(get_arena_list(), arena, pmm_arena_t, node) {
+        const EfiPhysicalAddr top = arena->base + arena->size - 1;
+        if (top > arena_top) {
+            arena_top = top;
+        }
+    }
+    ASSERT_GT(arena_top, 0u, "found PMM arena");
+    EfiPhysicalAddr max_addr = arena_top;
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              allocate_pages(EFI_ALLOCATOR_TYPE_ALLOCATE_MAX_ADDRESS,
+                             EFI_MEMORY_TYPE_LOADER_DATA, 2, &max_addr),
+              "ALLOCATE_MAX_ADDRESS succeeds within arena");
+    DEFER {
+        if (max_addr != 0) free_pages(reinterpret_cast<void *>(max_addr), 2);
+    };
+    ASSERT_LE(max_addr + 2 * PAGE_SIZE - 1, arena_top,
+              "allocated range ends within max address");
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              free_pages(reinterpret_cast<void *>(max_addr), 2),
+              "free ALLOCATE_MAX_ADDRESS range");
+    max_addr = 0;
+
+    // Null output pointers on GblEfiBootMemoryProtocol::get_boot_buffer.
+    auto *boot_mem = open_boot_memory_protocol();
+    ASSERT_NONNULL(boot_mem);
+    size_t buf_size = 0;
+    void *buf_addr = nullptr;
+    ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
+              boot_mem->get_boot_buffer(
+                  boot_mem, GBL_EFI_BOOT_BUFFER_TYPE_FDT, nullptr, &buf_addr),
+              "get_boot_buffer rejects null size");
+    ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
+              boot_mem->get_boot_buffer(
+                  boot_mem, GBL_EFI_BOOT_BUFFER_TYPE_FDT, &buf_size, nullptr),
+              "get_boot_buffer rejects null addr");
+
+    reset_heap();
+    ASSERT_EQ(before, free_page_count(), "no PMM page leaks");
+    END_TEST;
+}
+
 }  // namespace
 
 BEGIN_TEST_CASE(uefi_memory_protocols)
 RUN_TEST(fixed_address_allocation)
 RUN_TEST(allocate_pages_permissions)
 RUN_TEST(memory_map_uses_efi_page_size)
+RUN_TEST(allocate_pages_types_and_pool_guards)
 END_TEST_CASE(uefi_memory_protocols)
