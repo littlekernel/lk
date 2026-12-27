@@ -123,7 +123,9 @@ template <typename UIntType, size_t w, size_t n, size_t m, size_t r, UIntType a,
 class mersenne_twister_engine {
     static_assert(is_unsigned<UIntType>::value, "needs an unsigned type");
     static_assert(0 < m && m <= n && n >= 2, "bad state size");
-    static_assert(w >= 2 && w <= numeric_limits<UIntType>::digits && r <= w, "bad word size");
+    static_assert(w > 2 && w <= numeric_limits<UIntType>::digits && r <= w, "bad word size");
+    static_assert(u <= w && s <= w && t <= w && l <= w, "bad tempering shift");
+    static_assert(((a | b | c | d | f) >> (w - 1)) <= 1, "constants have to fit in a word");
 
   public:
     using result_type = UIntType;
@@ -169,10 +171,19 @@ class mersenne_twister_engine {
         x_[pos_] = z;
         pos_ = next;
 
-        z ^= (z >> u) & d;
-        z ^= (z << s) & b;
-        z ^= (z << t) & c;
-        z ^= z >> l;
+        // a shift by the whole word leaves nothing, but is undefined if that is all of the type
+        if constexpr (u < w) {
+            z ^= (z >> u) & d;
+        }
+        if constexpr (s < w) {
+            z ^= (z << s) & b;
+        }
+        if constexpr (t < w) {
+            z ^= (z << t) & c;
+        }
+        if constexpr (l < w) {
+            z ^= z >> l;
+        }
         return z;
     }
 
