@@ -10,6 +10,7 @@
 #include <kernel/thread.h>
 
 int *__geterrno(void) {
-    return (int*)tls_get(TLS_ENTRY_ERRNO);
+    // the slot itself holds the value
+    return (int *)&get_current_thread()->tls[TLS_ENTRY_ERRNO];
 }
 
