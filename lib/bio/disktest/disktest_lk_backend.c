@@ -11,7 +11,6 @@
 #include <inttypes.h>
 #include <lib/bio.h>
 #include <lk/err.h>
-#include <platform/time.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -191,5 +190,5 @@ int dt_backend_flush(void *context) {
 }
 
 unsigned int dt_backend_seed(void) {
-    return (unsigned int)current_time_hires();
+    return arc4random();
 }

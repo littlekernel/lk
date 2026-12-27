@@ -210,9 +210,7 @@ static bool test_semaphore(void) {
         if (consumer_count == countof(consumers) - 1 || remaining < SEM_THREAD_MAX_ITS) {
             iterations = remaining;
         } else {
-            /* note: LK's rand() returns a full width value that may be
-             * negative, so make it unsigned before taking the modulus */
-            iterations = 1 + ((unsigned int)rand() % SEM_THREAD_MAX_ITS);
+            iterations = 1 + (rand() % SEM_THREAD_MAX_ITS);
         }
         remaining -= iterations;
 

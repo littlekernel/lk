@@ -368,6 +368,15 @@ release deletes the `T`, or calls `T::destroy(T *)` when the class declares one,
 hierarchy without virtual functions deletes the concrete type (`lk::static_ref_cast` goes back
 down after a kind check).
 
+#### Random numbers
+
+`rand()` is for tests and jitter: 0 to `RAND_MAX`, seeds itself, global state that anybody's `srand()`
+resets. Values an attacker should not guess come from `arc4random()`, `arc4random_buf()` or
+`arc4random_uniform()`, and keys from `getentropy()` (`<unistd.h>`), which fails when the system has
+no entropy. A driver with a hardware random number generator passes at least 32 bytes in one call to
+`rand_add_seed()`; anything guessable, such as a serial number, goes to `rand_add_entropy()`. See
+`docs/random.md`.
+
 #### Registering Console Commands
 
 Commands appear in shell when `app/shell` module is included:

@@ -495,7 +495,6 @@ static bool test_thrash_fs(void) {
     BEGIN_TEST;
     wipe_fs();
     norfs_mount_fs(norfs_nvram_offset);
-    srand(current_time());
     iovec_t *iov = malloc(sizeof(iovec_t));
     iov->iov_len = sizeof(int);
 
