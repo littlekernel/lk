@@ -17,194 +17,196 @@
 
 #include "debug_support.h"
 
+#include <arch/defines.h>
 #include <lib/cksum.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <uefi/boot_service.h>
 #include <uefi/protocols/loaded_image_protocol.h>
 #include <uefi/types.h>
 
+#include <span>
+
 #include "uefi_platform.h"
 
 namespace {
-  struct EfiSystemTablePointer *efi_systab_pointer = nullptr;
+
+constexpr uint64_t kEfiSystemTableSignature = 0x5453595320494249ULL;
+constexpr size_t kSystemTablePointerAlignLog2 = 22;  // 4 MiB per UEFI spec.
+
+static_assert(sizeof(EfiSystemTablePointer) <= PAGE_SIZE);
+
+EfiSystemTablePointer *efi_systab_pointer = nullptr;
+
+template <typename T>
+T *alloc_boot_pool(size_t count = 1) {
+  if (count > SIZE_MAX / sizeof(T)) {
+    return nullptr;
+  }
+  void *raw = nullptr;
+  if (allocate_pool(EFI_MEMORY_TYPE_BOOT_SERVICES_DATA, count * sizeof(T),
+                    &raw) != EFI_STATUS_SUCCESS) {
+    return nullptr;
+  }
+  return static_cast<T *>(raw);
 }
 
-struct EfiDebugImageInfoTableHeader efi_m_debug_info_table_header = {
-  0,
-  0,
-  nullptr
+class DebugImageInfoTable {
+ public:
+  EfiDebugImageInfoTableHeader *header() { return &header_; }
+
+  EfiStatus Add(uint32_t image_info_type, EfiLoadedImageProtocol *loaded_image,
+                EfiHandle image_handle) {
+    UpdateGuard guard(header_);
+    if (header_.table_size >= capacity_ && !Grow()) {
+      return EFI_STATUS_OUT_OF_RESOURCES;
+    }
+
+    auto *entry = alloc_boot_pool<EfiDebugImageInfoNormal>();
+    if (entry == nullptr) {
+      return EFI_STATUS_OUT_OF_RESOURCES;
+    }
+    *entry = {};
+    entry->image_info_type = image_info_type;
+    entry->loaded_image_protocol_instance = loaded_image;
+    entry->image_handle = image_handle;
+
+    header_.efi_debug_image_info_table[header_.table_size].normal_image = entry;
+    header_.table_size++;
+    header_.update_status =
+        header_.update_status | EFI_DEBUG_IMAGE_INFO_TABLE_MODIFIED;
+    return EFI_STATUS_SUCCESS;
+  }
+
+  void Remove(EfiHandle image_handle) {
+    UpdateGuard guard(header_);
+    std::span<EfiDebugImageInfo> entries(header_.efi_debug_image_info_table,
+                                         header_.table_size);
+    for (size_t i = 0; i < entries.size(); ++i) {
+      if (entries[i].normal_image == nullptr ||
+          entries[i].normal_image->image_handle != image_handle) {
+        continue;
+      }
+
+      free_pool(entries[i].normal_image);
+      const size_t tail = entries.size() - i - 1;
+      if (tail > 0) {
+        memmove(&entries[i], &entries[i + 1], tail * sizeof(EfiDebugImageInfo));
+      }
+      header_.table_size--;
+      header_.efi_debug_image_info_table[header_.table_size].normal_image =
+          nullptr;
+      header_.update_status =
+          header_.update_status | EFI_DEBUG_IMAGE_INFO_TABLE_MODIFIED;
+      break;
+    }
+
+    if (header_.table_size == 0 &&
+        header_.efi_debug_image_info_table != nullptr) {
+      free_pool(header_.efi_debug_image_info_table);
+      header_.efi_debug_image_info_table = nullptr;
+      capacity_ = 0;
+    }
+  }
+
+ private:
+  class UpdateGuard {
+   public:
+    explicit UpdateGuard(EfiDebugImageInfoTableHeader &header)
+        : header_(header) {
+      header_.update_status =
+          header_.update_status | EFI_DEBUG_IMAGE_INFO_UPDATE_IN_PROGRESS;
+    }
+    ~UpdateGuard() {
+      header_.update_status =
+          header_.update_status & ~EFI_DEBUG_IMAGE_INFO_UPDATE_IN_PROGRESS;
+    }
+
+    UpdateGuard(const UpdateGuard &) = delete;
+    UpdateGuard &operator=(const UpdateGuard &) = delete;
+
+   private:
+    EfiDebugImageInfoTableHeader &header_;
+  };
+
+  bool Grow() {
+    constexpr size_t kEntriesPerPage = PAGE_SIZE / sizeof(EfiDebugImageInfo);
+    static_assert(kEntriesPerPage > 0);
+    const size_t new_capacity = static_cast<size_t>(capacity_) + kEntriesPerPage;
+    if (new_capacity > UINT32_MAX) {
+      return false;
+    }
+
+    auto *new_table = alloc_boot_pool<EfiDebugImageInfo>(new_capacity);
+    if (new_table == nullptr) {
+      return false;
+    }
+    memset(new_table, 0, new_capacity * sizeof(EfiDebugImageInfo));
+
+    if (header_.efi_debug_image_info_table != nullptr) {
+      if (header_.table_size > 0) {
+        memcpy(new_table, header_.efi_debug_image_info_table,
+               static_cast<size_t>(header_.table_size) *
+                   sizeof(EfiDebugImageInfo));
+      }
+      free_pool(header_.efi_debug_image_info_table);
+    }
+
+    header_.efi_debug_image_info_table = new_table;
+    capacity_ = static_cast<uint32_t>(new_capacity);
+    return true;
+  }
+
+  EfiDebugImageInfoTableHeader header_{};
+  uint32_t capacity_ = 0;
 };
 
-EfiStatus efi_initialize_system_table_pointer(struct EfiSystemTable *system_table) {
-  uint32_t crc = 0;
-  constexpr auto EFI_SYSTEM_TABLE_SIGNATURE =
-    static_cast<u64>(0x5453595320494249ULL);
+DebugImageInfoTable debug_image_info_table;
 
-  /* Allocate efi_system_table_pointer structure with 4MB alignment. */
-  efi_systab_pointer = reinterpret_cast<EfiSystemTablePointer *>(alloc_page(sizeof(struct EfiSystemTablePointer), 22));
+}  // namespace
 
-  if (!efi_systab_pointer) {
+EfiStatus efi_initialize_system_table_pointer(EfiSystemTable *system_table) {
+  auto *pointer = static_cast<EfiSystemTablePointer *>(
+      alloc_page(sizeof(EfiSystemTablePointer), kSystemTablePointerAlignLog2));
+  if (pointer == nullptr) {
     printf("Installing EFI system table pointer failed\n");
     return EFI_STATUS_OUT_OF_RESOURCES;
   }
 
-  memset(efi_systab_pointer, 0, sizeof(struct EfiSystemTablePointer));
+  // Zero the whole struct including trailing alignment padding before CRC32.
+  memset(pointer, 0, sizeof(*pointer));
+  pointer->signature = kEfiSystemTableSignature;
+  pointer->system_table_base = system_table;
+  pointer->crc32 = crc32(0, reinterpret_cast<const uint8_t *>(pointer),
+                         sizeof(*pointer));
 
-  efi_systab_pointer->signature = EFI_SYSTEM_TABLE_SIGNATURE;
-  efi_systab_pointer->system_table_base = system_table;
-
-  crc = crc32(crc,
-	      (uint8_t *)efi_systab_pointer,
-	      sizeof(struct EfiSystemTablePointer));
-
-  efi_systab_pointer->crc32 = crc;
-
+  efi_systab_pointer = pointer;
   return EFI_STATUS_SUCCESS;
 }
 
 void efi_uninitialize_system_table_pointer() {
   if (efi_systab_pointer != nullptr) {
+    // Wipe the signature so external debuggers scanning 4 MiB boundaries do
+    // not match a freed page from an earlier image run.
+    memset(efi_systab_pointer, 0, sizeof(*efi_systab_pointer));
     free_pages(efi_systab_pointer, 1);
     efi_systab_pointer = nullptr;
   }
 }
 
-static uint32_t efi_m_max_table_entries;
-
-static constexpr size_t EFI_DEBUG_TABLE_ENTRY_SIZE = (sizeof(union EfiDebugImageInfo));
-
-EfiStatus efi_core_new_debug_image_info_entry(uint32_t image_info_type,
-					      EfiLoadedImageProtocol *loaded_image,
-					      EfiHandle image_handle) {
-  /* Set the flag indicating that we're in the process of updating
-   * the table.
-   */
-  efi_m_debug_info_table_header.update_status |=
-    EFI_DEBUG_IMAGE_INFO_UPDATE_IN_PROGRESS;
-
-  union EfiDebugImageInfo *table;
-  table = efi_m_debug_info_table_header.efi_debug_image_info_table;
-
-  if (efi_m_debug_info_table_header.table_size >= efi_m_max_table_entries) {
-    /* table is full, re-allocate the buffer increasing the size
-     * by 4 KiB.
-     */
-    uint32_t table_size = efi_m_max_table_entries * EFI_DEBUG_TABLE_ENTRY_SIZE;
-    union EfiDebugImageInfo *new_table;
-    allocate_pool(EFI_MEMORY_TYPE_BOOT_SERVICES_DATA,
-		  table_size + PAGE_SIZE,
-		  reinterpret_cast<void **>(&new_table));
-
-    if (!new_table) {
-      efi_m_debug_info_table_header.update_status &=
-	~EFI_DEBUG_IMAGE_INFO_UPDATE_IN_PROGRESS;
-      return EFI_STATUS_OUT_OF_RESOURCES;
-    }
-
-    memset(new_table, 0, table_size + PAGE_SIZE);
-
-    /* Copy the old table into the new one. */
-    memcpy(new_table, table, table_size);
-    /* Free the old table. */
-    free_pool(table);
-    /* Update the table header. */
-    table = new_table;
-    efi_m_debug_info_table_header.efi_debug_image_info_table =
-      new_table;
-
-    /* Enlarge the max table entries and set the first empty
-     * entry index to be the original max table entries.
-     */
-    efi_m_max_table_entries +=
-      PAGE_SIZE / EFI_DEBUG_TABLE_ENTRY_SIZE;
-  }
-
-  /* We always put the next entry at the end of the currently consumed
-   * table (i.e. first free entry)
-   */
-  uint32_t index = efi_m_debug_info_table_header.table_size;
-
-  /* Allocate data for new entry. */
-  allocate_pool(EFI_MEMORY_TYPE_BOOT_SERVICES_DATA,
-		      sizeof(struct EfiDebugImageInfoNormal),
-		      reinterpret_cast<void **>(&table[index].normal_image));
-  if (table[index].normal_image) {
-    /* Update the entry. */
-    table[index].normal_image->image_info_type = image_info_type;
-    table[index].normal_image->loaded_image_protocol_instance =
-      loaded_image;
-    table[index].normal_image->image_handle = image_handle;
-
-    /* Increase the number of EFI_DEBUG_IMAGE_INFO elements and
-     * set the efi_m_debug_info_table_header in modified status.
-     */
-    efi_m_debug_info_table_header.table_size++;
-    efi_m_debug_info_table_header.update_status |=
-      EFI_DEBUG_IMAGE_INFO_TABLE_MODIFIED;
-  } else {
-    return EFI_STATUS_OUT_OF_RESOURCES;
-  }
-
-  efi_m_debug_info_table_header.update_status &=
-    ~EFI_DEBUG_IMAGE_INFO_UPDATE_IN_PROGRESS;
-
-  return EFI_STATUS_SUCCESS;
-}
-
-void efi_core_remove_debug_image_info_entry(EfiHandle image_handle)
-{
-  efi_m_debug_info_table_header.update_status |=
-    EFI_DEBUG_IMAGE_INFO_UPDATE_IN_PROGRESS;
-
-  union EfiDebugImageInfo *table;
-  table = efi_m_debug_info_table_header.efi_debug_image_info_table;
-
-  for (uint32_t index = 0; index < efi_m_max_table_entries; index++) {
-    if (table[index].normal_image &&
-	table[index].normal_image->image_handle == image_handle) {
-      /* Found a match. Free up the table entry.
-       * Move the tail of the table one slot to the front.
-       */
-      free_pool(table[index].normal_image);
-
-      memmove(&table[index],
-	      &table[index + 1],
-	      (efi_m_debug_info_table_header.table_size -
-	       index - 1) * EFI_DEBUG_TABLE_ENTRY_SIZE);
-
-      /* Decrease the number of EFI_DEBUG_IMAGE_INFO
-       * elements and set the efi_m_debug_info_table_header
-       * in modified status.
-       */
-      efi_m_debug_info_table_header.table_size--;
-      table[efi_m_debug_info_table_header.table_size].normal_image =
-	nullptr;
-      efi_m_debug_info_table_header.update_status |=
-	EFI_DEBUG_IMAGE_INFO_TABLE_MODIFIED;
-      break;
-    }
-  }
-
-  efi_m_debug_info_table_header.update_status &=
-    ~EFI_DEBUG_IMAGE_INFO_UPDATE_IN_PROGRESS;
-}
-
 EfiStatus setup_debug_support(EfiLoadedImageProtocol *loaded_image,
-			      EfiHandle image_handle) {
-  return efi_core_new_debug_image_info_entry(EFI_DEBUG_IMAGE_INFO_TYPE_NORMAL,
-					     loaded_image,
-					     image_handle);
+                              EfiHandle image_handle) {
+  return debug_image_info_table.Add(EFI_DEBUG_IMAGE_INFO_TYPE_NORMAL,
+                                    loaded_image, image_handle);
 }
 
 void teardown_debug_support(EfiHandle image_handle) {
-  /* The loaded image protocol is the loader's to free. */
-  efi_core_remove_debug_image_info_entry(image_handle);
+  // The loaded image protocol is the loader's to free.
+  debug_image_info_table.Remove(image_handle);
+}
 
-  if (efi_m_debug_info_table_header.table_size == 0 &&
-      efi_m_debug_info_table_header.efi_debug_image_info_table != nullptr) {
-    free_pool(efi_m_debug_info_table_header.efi_debug_image_info_table);
-    efi_m_debug_info_table_header = {};
-    efi_m_max_table_entries = 0;
-  }
+EfiDebugImageInfoTableHeader *debug_image_info_table_header() {
+  return debug_image_info_table.header();
 }

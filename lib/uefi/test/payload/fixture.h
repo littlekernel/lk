@@ -16,6 +16,11 @@ constexpr EfiGuid kFixtureGuid = {
     0x4c4b,
     {0x75, 0x65, 0x66, 0x69, 0x74, 0x65, 0x73, 0x74}};
 
+// The block device name from which payload_tests.cpp loads this image, which
+// also appears as the UTF-16 file path in EFI_LOADED_IMAGE_PROTOCOL.
+constexpr char kFixtureImageName[] = "uefi-payload";
+constexpr char16_t kFixtureImageNameUtf16[] = u"uefi-payload";
+
 // Set by the kernel when it runs the payload again, which then leaves out the
 // list of known gaps that the first run printed.
 constexpr char16_t kFixtureRepeatName[] = u"LkTestRepeat";

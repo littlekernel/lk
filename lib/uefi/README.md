@@ -94,7 +94,9 @@ GBL exercises across the Android boot flow (except `ExitBootServices()` and
 covers the protocol table itself and platform overrides. `uefi_events_tests`
 covers what an application is not there to see of its events:
 `close_all_events()`, which the loader calls when the application returns, and
-`cancel_all_timers()`, which `ExitBootServices()` calls.
+`cancel_all_timers()`, which `ExitBootServices()` calls. `uefi_debug_support_tests`
+covers the 4 MiB-aligned `EfiSystemTablePointer` debugger scan, teardown cleanup,
+and `EFI_DEBUG_IMAGE_INFO_TABLE` compaction and growth.
 
 The payload prints each check that does not hold, with its file and line, and
 returns `EFI_SUCCESS` only if all of them did. The kernel side,
