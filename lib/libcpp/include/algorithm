@@ -6,6 +6,7 @@
 // https://opensource.org/licenses/MIT
 #pragma once
 
+#include <__lk/random_bits.h>
 #include <initializer_list>
 #include <stddef.h>
 #include <type_traits>
@@ -462,6 +463,18 @@ constexpr It remove(It first, It last, const T &value) {
         }
     }
     return out;
+}
+
+// shuffle: every order equally likely, given a generator with enough state for that. Any of the
+// ones in <random> will do.
+
+template <typename It, typename Gen>
+constexpr void shuffle(It first, It last, Gen &&gen) {
+    for (ptrdiff_t left = last - first; left > 1; left--) {
+        // move a random one of the remaining elements to the end of them
+        iter_swap(first + (left - 1),
+                  first + ptrdiff_t(internal::random_upto<size_t>(gen, size_t(left - 1))));
+    }
 }
 
 // sort: in-place iterative heapsort over random access iterators.
