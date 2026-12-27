@@ -29,6 +29,8 @@
 #define ID_AA64DFR0_PMUVER_NONE   0
 #define ID_AA64DFR0_PMUVER_IMPDEF 0xf
 
+#define ID_AA64ISAR0_RNDR_SHIFT 60
+
 #define PMCR_EL0_E (1U << 0)
 #define PMCR_EL0_C (1U << 2)
 #define PMCR_EL0_D (1U << 3)
@@ -57,6 +59,34 @@ static void arm64_enable_cycle_counter(void) {
     ARM64_WRITE_SYSREG(pmcntenset_el0, PMCNTENSET_EL0_C);
 
     arm64_cycle_counter_enabled = true;
+}
+
+// Every cpu that is up has FEAT_RNG
+static bool arm64_rng_present;
+
+static bool arm64_cpu_has_rng(void) {
+    return ((ARM64_READ_SYSREG(id_aa64isar0_el1) >> ID_AA64ISAR0_RNDR_SHIFT) & 0xf) != 0;
+}
+
+bool arch_random_seed(ulong *out) {
+    if (!arm64_rng_present) {
+        return false;
+    }
+
+    for (uint tries = 0; tries < 10; tries++) {
+        ulong val;
+        uint ok;
+        // RNDRRS, which reseeds the generator from the entropy source first. Spelled out so it
+        // assembles without the extension in -march. Sets Z on failure.
+        __asm__ volatile("mrs %0, s3_3_c2_c4_1\n"
+                         "cset %w1, ne" : "=r"(val), "=r"(ok) :: "cc");
+        if (ok) {
+            *out = val;
+            return true;
+        }
+        arch_spinloop_pause();
+    }
+    return false;
 }
 
 // initial setup per cpu immediately after entering C code
@@ -95,6 +125,9 @@ void arm64_early_init_percpu(void) {
 
     // TODO: read feature bits on cpu 0
     arm64_enable_cycle_counter();
+    if (!arm64_cpu_has_rng()) {
+        arm64_rng_present = false;
+    }
 
     // FIQs stay masked, here and in the spsr arch_enter_uspace() builds for
     // EL0. Nothing routes or handles one, and PSTATE.F is not part of a
@@ -106,6 +139,7 @@ void arm64_early_init_percpu(void) {
 // called very early in the main boot sequence on the boot cpu
 void arch_early_init(void) {
     arm64_early_init_percpu();
+    arm64_rng_present = arm64_cpu_has_rng();
 
     // allow the platform a chance to inject some mappings
     platform_init_mmu_mappings();

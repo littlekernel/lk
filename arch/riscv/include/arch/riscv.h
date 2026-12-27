@@ -31,6 +31,7 @@
 #define RISCV_CSR_XMODE_BITS     (RISCV_XMODE_OFFSET << 8)
 
 // These CSRs are only in user CSR space (still readable by all modes though)
+#define RISCV_CSR_SEED      (0x015)
 #define RISCV_CSR_CYCLE     (0xc00)
 #define RISCV_CSR_TIME      (0xc01)
 #define RISCV_CSR_INSRET    (0xc02)

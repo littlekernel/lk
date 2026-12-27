@@ -7,6 +7,8 @@
  */
 #include "arch/riscv/feature.h"
 
+#include <arch/ops.h>
+#include <arch/riscv.h>
 #include <lk/trace.h>
 #include <lk/debug.h>
 #include <string.h>
@@ -20,6 +22,10 @@ uint32_t riscv_feature_bitmap[ROUNDUP(RISCV_FEAT_COUNT, 32) / 32];
 
 static void set_feature(enum riscv_feature feature) {
     riscv_feature_bitmap[feature / 32] |= (1U << feature % 32);
+}
+
+static void clear_feature(enum riscv_feature feature) {
+    riscv_feature_bitmap[feature / 32] &= ~(1U << feature % 32);
 }
 
 // match a one word feature from a known list
@@ -40,6 +46,7 @@ static void match_feature(const char *str, size_t start, size_t end) {
         { "svvptc", RISCV_FEAT_SVVPTC },
         { "zicsr", RISCV_FEAT_ZICSR },
         { "zifencei", RISCV_FEAT_ZIFENCEI },
+        { "zkr", RISCV_FEAT_ZKR },
     };
 
     if (LOCAL_TRACE) {
@@ -57,6 +64,27 @@ static void match_feature(const char *str, size_t start, size_t end) {
             set_feature(oneword[i].feat);
         }
     }
+}
+
+// The device tree is only supposed to list Zkr if the mode it is handed to can read the csr, but
+// OpenSBI before 1.4 lists it to supervisor mode without turning the access on in mseccfg. Try it
+// once, with the trap vector pointed past the attempt. Interrupts have to be off.
+static bool seed_csr_accessible(void) {
+    ulong ok, tmp, tvec, status;
+    __asm__ volatile(
+        "csrr   %[status], " __ASM_STR(RISCV_CSR_XSTATUS) "\n"
+        "lla    %[tmp], 1f\n"
+        "csrrw  %[tvec], " __ASM_STR(RISCV_CSR_XTVEC) ", %[tmp]\n"
+        "li     %[ok], 0\n"
+        "csrrw  %[tmp], " __ASM_STR(RISCV_CSR_SEED) ", zero\n"
+        "li     %[ok], 1\n"
+        ".balign 4\n"
+        "1:\n"
+        "csrw   " __ASM_STR(RISCV_CSR_XTVEC) ", %[tvec]\n"
+        "csrw   " __ASM_STR(RISCV_CSR_XSTATUS) ", %[status]\n"
+        : [ok] "=&r"(ok), [tmp] "=&r"(tmp), [tvec] "=&r"(tvec), [status] "=&r"(status)
+        :: "memory");
+    return ok;
 }
 
 void riscv_set_isa_string(const char *str) {
@@ -137,6 +165,11 @@ feat_d:
             }
         }
     }
+
+    if (riscv_feature_test(RISCV_FEAT_ZKR) && !seed_csr_accessible()) {
+        dprintf(INFO, "riscv: no access to the zkr seed csr, ignoring it\n");
+        clear_feature(RISCV_FEAT_ZKR);
+    }
 }
 
 void riscv_feature_early_init(void) {
@@ -204,6 +237,7 @@ const char *riscv_feature_to_string(enum riscv_feature feature) {
         case RISCV_FEAT_SSTC: return "sstc";
         case RISCV_FEAT_SVADU: return "svadu";
         case RISCV_FEAT_SVVPTC: return "svvptc";
+        case RISCV_FEAT_ZKR: return "zkr";
 
         // keep this in so the compiler warns if something is missing
         case RISCV_FEAT_COUNT: return "";
@@ -221,4 +255,33 @@ void riscv_feature_init(void) {
         }
     }
     dprintf(INFO, "\n");
+}
+
+#define SEED_OPST_SHIFT 30
+#define SEED_OPST_ES16  2 // the low 16 bits are entropy
+
+// Zkr
+bool arch_random_seed(ulong *out) {
+    if (!riscv_feature_test(RISCV_FEAT_ZKR)) {
+        return false;
+    }
+
+    ulong val = 0;
+    uint bits = 0;
+    // The source may ask to be polled again (WAIT, BIST) or be broken for good (DEAD).
+    for (uint tries = 0; tries < 100; tries++) {
+        // only csrrw will do, a read that doesn't also write is an illegal instruction
+        ulong seed;
+        __asm__ volatile("csrrw %0, " __ASM_STR(RISCV_CSR_SEED) ", zero" : "=r"(seed));
+        if (((seed >> SEED_OPST_SHIFT) & 3) != SEED_OPST_ES16) {
+            continue;
+        }
+        val = (val << 16) | (seed & 0xffff);
+        bits += 16;
+        if (bits == sizeof(ulong) * 8) {
+            *out = val;
+            return true;
+        }
+    }
+    return false;
 }
