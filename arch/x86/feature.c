@@ -717,3 +717,33 @@ STATIC_COMMAND_MASKED("cpuinfo",
 STATIC_COMMAND_END(cpuinfo);
 
 #endif // WITH_LIB_CONSOLE
+
+// RDSEED reads the entropy source and can run dry, RDRAND a generator in the cpu that is seeded
+// from it. Either will do to seed another generator. Some AMD cpus return 0 from the 32 bit form
+// of RDSEED with the carry flag set as if it had worked, so 0 counts as a failure.
+bool arch_random_seed(ulong *out) {
+    ulong val;
+    bool ok;
+
+    if (x86_feature_test(X86_FEATURE_RDSEED)) {
+        for (uint tries = 0; tries < 10; tries++) {
+            __asm__ volatile("rdseed %0" : "=r"(val), "=@ccc"(ok)::);
+            if (ok && val != 0) {
+                *out = val;
+                return true;
+            }
+            arch_spinloop_pause();
+        }
+    }
+    if (x86_feature_test(X86_FEATURE_RDRAND)) {
+        // the number of attempts Intel recommends
+        for (uint tries = 0; tries < 10; tries++) {
+            __asm__ volatile("rdrand %0" : "=r"(val), "=@ccc"(ok)::);
+            if (ok && val != 0) {
+                *out = val;
+                return true;
+            }
+        }
+    }
+    return false;
+}
