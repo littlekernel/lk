@@ -10,6 +10,7 @@
 #include <uefi/protocols/gbl_efi_debug_protocol.h>
 #include <uefi/protocols/gbl_efi_fastboot_protocol.h>
 #include <uefi/protocols/gbl_efi_fastboot_transport_protocol.h>
+#include <uefi/protocols/load_file2_protocol.h>
 #include <uefi/protocols/simple_text_input_protocol.h>
 #include <uefi/types.h>
 

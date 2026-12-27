@@ -24,6 +24,7 @@
 #include <lk/err.h>
 #include <lk/list.h>
 #include <lk/trace.h>
+#include <new>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -223,11 +224,10 @@ EfiStatus create_event(EfiEventType type, EfiTpl notify_tpl,
   if ((type & EFI_EVENT_TYPE_NOTIFY_SIGNAL) != 0 && notify_fn == nullptr) {
     return EFI_STATUS_INVALID_PARAMETER;
   }
-  auto *ev = reinterpret_cast<EfiEventImpl *>(malloc(sizeof(EfiEventImpl)));
+  auto *ev = new (std::nothrow) EfiEventImpl{};
   if (ev == nullptr) {
     return EFI_STATUS_OUT_OF_RESOURCES;
   }
-  memset(ev, 0, sizeof(EfiEventImpl));
   ev->type = type;
   event_init(&ev->ev, false, EVENT_FLAG_AUTOUNSIGNAL);
   list_clear_node(&ev->node);
@@ -293,7 +293,7 @@ EfiStatus close_event(EfiEvent e) {
     list_delete(&event->node);
   }
   event_destroy(&event->ev);
-  free(event);
+  delete event;
   return EFI_STATUS_SUCCESS;
 }
 
