@@ -87,7 +87,8 @@ only to use the right function for it. Both work as soon as `platform_early_init
 
 The cpu instructions need no setup. They are found when the generator is first used, and one word
 from them goes into every 32 bytes of output on top of the seed. A cpu that returns the same value
-over and over is not counted.
+over and over is not counted. On arm64 and riscv they are only used if every cpu that is started has
+them.
 
 A seed is used once. `fdtwalk_setup_rng_seed()` overwrites the property in the device tree with new
 random bytes, so that a UEFI payload that is given the device tree has a seed too, and not the one LK

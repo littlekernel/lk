@@ -7,7 +7,10 @@
  */
 #include <arch/ops.h>
 #include <errno.h>
+#include <kernel/mp.h>
+#include <kernel/thread.h>
 #include <lib/unittest.h>
+#include <lk/err.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -253,6 +256,38 @@ static bool cpu_random_seed_varies(void) {
     END_TEST;
 }
 
+// Enough output for the generator to go back to the cpu's own instruction, if there is one.
+static int read_random_thread(void *arg) {
+    uint32_t buf[16] = { 0 };
+    arc4random_buf(buf, sizeof(buf));
+    uint32_t any = 0;
+    for (uint i = 0; i < countof(buf); i++) {
+        any |= buf[i];
+    }
+    return any != 0 ? (int)arch_curr_cpu_num() : -1;
+}
+
+// The cpus don't have to be the same, or be set up the same.
+static bool arc4random_on_every_cpu(void) {
+    BEGIN_TEST;
+
+    for (uint cpu = 0; cpu < SMP_MAX_CPUS; cpu++) {
+        if (!mp_is_cpu_active(cpu)) {
+            continue;
+        }
+        thread_t *t = thread_create("random", &read_random_thread, NULL, DEFAULT_PRIORITY,
+                                    DEFAULT_STACK_SIZE);
+        ASSERT_NONNULL(t, "thread_create");
+        thread_set_pinned_cpu(t, cpu);
+        thread_resume(t);
+        int ret = -1;
+        ASSERT_EQ(NO_ERROR, thread_join(t, &ret, INFINITE_TIME), "join");
+        EXPECT_EQ((int)cpu, ret, "cpu");
+    }
+
+    END_TEST;
+}
+
 BEGIN_TEST_CASE(rand_tests)
 RUN_TEST(chacha20_block_vector)
 RUN_TEST(xoshiro128pp_vector)
@@ -266,4 +301,5 @@ RUN_TEST(arc4random_uniform_range)
 RUN_TEST(only_full_seed_counts)
 RUN_TEST(getentropy_errors)
 RUN_TEST(cpu_random_seed_varies)
+RUN_TEST(arc4random_on_every_cpu)
 END_TEST_CASE(rand_tests)
