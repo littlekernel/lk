@@ -57,6 +57,24 @@ static_assert(draw<uint64_t>(Bits32{{0x11111111, 0x22222222}}, 0, UINT64_MAX) ==
 static_assert(draw<uint32_t>(Digit{{5, 3}}, 0, 99) == 42);
 static_assert(draw<uint32_t>(Digit{{10, 10, 1, 8}}, 0, 98) == 7, "99 is out of range");
 
+// one bit at a time
+struct Bits1 {
+    using result_type = uint8_t;
+    static constexpr uint8_t min() { return 0; }
+    static constexpr uint8_t max() { return 1; }
+    constexpr uint8_t operator()() {
+        const uint8_t bit = vals >> 63;
+        vals = (vals << 1) | bit;
+        calls++;
+        return bit;
+    }
+
+    uint64_t vals;
+    uint calls = 0;
+};
+static_assert(draw<uint64_t>(Bits1{0xfedcba9876543210}, 0, UINT64_MAX) == 0xfedcba9876543210);
+static_assert(draw<int>(Bits1{0xb600000000000000}, 0, 9) == 6, "11 is out of range, 6 is next");
+
 // a range of one value
 static_assert(draw<int>(Bits32{{77}}, 5, 5) == 5);
 
@@ -70,14 +88,23 @@ static_assert(std::minstd_rand(1) != std::minstd_rand(2));
 // int. Being a constant expression rules out undefined behavior.
 using Mt16 = std::mersenne_twister_engine<uint16_t, 16, 4, 2, 8, 0x9908, 5, 0xffff, 3, 0x9d2c, 7,
                                           0xefc6, 9, 65535>;
-constexpr uint16_t mt16_output(uint16_t seed, unsigned long long skip) {
-    Mt16 engine(seed);
+// Tempering shifts of the whole word, for one step and for all of them
+using MtShift1 = std::mersenne_twister_engine<uint32_t, 32, 4, 2, 3, 9, 32, 15, 3, 1, 3, 3, 1, 15>;
+using MtShift4 = std::mersenne_twister_engine<uint32_t, 32, 4, 2, 8, 0x9908b0df, 32, 0xffffffff, 32,
+                                              0xffffffff, 32, 0xffffffff, 32, 1812433253>;
+template <typename Engine>
+constexpr typename Engine::result_type mt_output(typename Engine::result_type seed, uint skip) {
+    Engine engine(seed);
     engine.discard(skip);
     return engine();
 }
-static_assert(mt16_output(65535, 0) == 0xdaf1);
-static_assert(mt16_output(65535, 1) == 0x5c96);
-static_assert(mt16_output(65535, 7) == 0x443e);
+static_assert(mt_output<Mt16>(65535, 0) == 0xdaf1);
+static_assert(mt_output<Mt16>(65535, 1) == 0x5c96);
+static_assert(mt_output<Mt16>(65535, 7) == 0x443e);
+static_assert(mt_output<MtShift1>(5489, 0) == 0x1bbbb7);
+static_assert(mt_output<MtShift1>(5489, 7) == 0x13908c2);
+static_assert(mt_output<MtShift4>(5489, 0) == 0xaf25fa5e);
+static_assert(mt_output<MtShift4>(5489, 7) == 0x6c07cec3);
 
 // The standard specifies the 10000th output of a default constructed engine.
 template <typename Engine>
@@ -148,6 +175,18 @@ bool uniform_int_values() {
     END_TEST;
 }
 
+// The most calls a value can take, on what may be a very small stack
+bool uniform_int_one_bit() {
+    BEGIN_TEST;
+
+    Bits1 gen{0xfedcba9876543210};
+    std::uniform_int_distribution<uint64_t> wide;
+    EXPECT_EQ(0xfedcba9876543210, wide(gen), "value");
+    EXPECT_EQ(64U, gen.calls, "calls");
+
+    END_TEST;
+}
+
 bool random_device_varies() {
     BEGIN_TEST;
 
@@ -207,6 +246,7 @@ BEGIN_TEST_CASE(libcpp_random_tests)
 RUN_TEST(engine_vectors)
 RUN_TEST(mersenne_equality)
 RUN_TEST(uniform_int_values)
+RUN_TEST(uniform_int_one_bit)
 RUN_TEST(random_device_varies)
 RUN_TEST(shuffle_permutes)
 RUN_TEST(cstdlib_rand)
