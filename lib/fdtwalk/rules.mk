@@ -14,4 +14,6 @@ MODULE_WEAK_DEPS += \
 	dev/power/psci \
 	lib/cmdline
 
+MODULE_OPTIONS := test
+
 include make/module.mk

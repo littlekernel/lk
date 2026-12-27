@@ -165,8 +165,9 @@ status_t fdt_walk_find_plic_contexts(const void *fdt, uint32_t cause,
 // Helper routines that initialize various subsystems based on device tree info
 status_t fdtwalk_setup_memory(const void *fdt, paddr_t fdt_phys, paddr_t default_mem_base, size_t default_mem_size);
 status_t fdtwalk_reserve_fdt_memory(const void *fdt, paddr_t fdt_phys);
-// Seeds the random number generator from /chosen/rng-seed, which QEMU and some bootloaders fill in.
-status_t fdtwalk_setup_rng_seed(const void *fdt);
+// Seeds the random number generator from /chosen/rng-seed, which QEMU and some bootloaders fill in,
+// and leaves new random bytes in its place for whatever is given the device tree next.
+status_t fdtwalk_setup_rng_seed(void *fdt);
 #if WITH_LIB_CMDLINE
 status_t fdtwalk_setup_cmdline(const void *fdt);
 #endif

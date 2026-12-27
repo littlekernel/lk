@@ -89,6 +89,10 @@ The cpu instructions need no setup. They are found when the generator is first u
 from them goes into every 32 bytes of output on top of the seed. A cpu that returns the same value
 over and over is not counted.
 
+A seed is used once. `fdtwalk_setup_rng_seed()` overwrites the property in the device tree with new
+random bytes, so that a UEFI payload that is given the device tree has a seed too, and not the one LK
+used.
+
 A system with none of the seeds above has only the time at which random numbers are asked for to
 tell one boot from the next. The output still looks random, but somebody who knows the hardware
 could work out a short list of what it might be. Give such a platform at least its serial number,

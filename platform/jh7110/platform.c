@@ -29,7 +29,7 @@
 
 #define LOCAL_TRACE 0
 
-static const void *fdt;
+static void *fdt;
 static volatile uint32_t *power_reset_reg;
 
 void platform_early_init(void) {
@@ -41,7 +41,7 @@ void platform_early_init(void) {
 
     /* look for a flattened device tree in the second arg passed to us */
     fdt = (void *)lk_boot_args[1];
-    fdt = (const void *)((uintptr_t)fdt + PERIPHERAL_BASE_VIRT);
+    fdt = (void *)((uintptr_t)fdt + PERIPHERAL_BASE_VIRT);
 
     if (LOCAL_TRACE) {
         LTRACEF("dumping FDT at %p\n", fdt);
