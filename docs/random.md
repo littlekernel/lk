@@ -91,7 +91,7 @@ over and over is not counted.
 
 A seed is used once. `fdtwalk_setup_rng_seed()` overwrites the property in the device tree with new
 random bytes, so that a UEFI payload that is given the device tree has a seed too, and not the one LK
-used.
+used. The seed in the m68k bootinfo is cleared.
 
 A system with none of the seeds above has only the time at which random numbers are asked for to
 tell one boot from the next. The output still looks random, but somebody who knows the hardware

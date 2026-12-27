@@ -87,11 +87,12 @@ void platform_early_init(void) {
 
     // seed the random number generator with what qemu left for it
     uint16_t seed_size;
-    const struct bootinfo_item_rng_seed *seed =
-        (const struct bootinfo_item_rng_seed *)bootinfo_find_record(BOOTINFO_TAG_RNG_SEED, &seed_size);
+    struct bootinfo_item_rng_seed *seed =
+        (struct bootinfo_item_rng_seed *)bootinfo_find_record(BOOTINFO_TAG_RNG_SEED, &seed_size);
     if (seed && seed_size > sizeof(*seed) && seed->len <= seed_size - sizeof(*seed)) {
         dprintf(INFO, "VIRT: %hu byte random number seed\n", seed->len);
         rand_add_seed(seed->data, seed->len);
+        memset(seed->data, 0, seed->len); // only good for one use
     }
 
     // look for tag 0x5, which describes the memory layout of the system

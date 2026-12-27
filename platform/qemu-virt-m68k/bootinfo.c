@@ -55,7 +55,9 @@ static const char *bootinfo_tag_to_string(enum BOOTINFO_TAGS tag) {
 
 static void dump_bootinfo_record(const struct bootinfo_item *item) {
     printf("item %p: tag %hx (%s), size %hu\n", item, item->tag, bootinfo_tag_to_string(item->tag), item->size);
-    if (item->size > 4) {
+    if (item->tag == BOOTINFO_TAG_RNG_SEED) {
+        printf("not shown\n"); // a secret
+    } else if (item->size > 4) {
         hexdump8(item->data, item->size - 4);
     }
 }
