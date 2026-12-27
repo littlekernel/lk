@@ -29,7 +29,7 @@
 
 #define LOCAL_TRACE 0
 
-static const void *fdt;
+static void *fdt;
 
 void platform_early_init(void) {
     // bring the console uart up first, so early output has somewhere to go
@@ -40,7 +40,7 @@ void platform_early_init(void) {
 
     /* look for a flattened device tree in the second arg passed to us */
     fdt = (void *)lk_boot_args[1];
-    fdt = (const void *)((uintptr_t)fdt + KERNEL_ASPACE_BASE);
+    fdt = (void *)((uintptr_t)fdt + KERNEL_ASPACE_BASE);
 
     if (LOCAL_TRACE) {
         LTRACEF("dumping FDT at %p\n", fdt);

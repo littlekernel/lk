@@ -43,7 +43,7 @@ struct mmu_initial_mapping mmu_initial_mappings[] = {
     { 0 }
 };
 
-const void *fdt = (void *)DTB_BASE_VIRT;
+void *fdt = (void *)DTB_BASE_VIRT;
 
 const void *get_fdt(void) {
     return fdt;

@@ -63,7 +63,7 @@ struct mmu_initial_mapping mmu_initial_mappings[] = {
     { 0 }
 };
 
-const void *fdt = (void *)KERNEL_BASE;
+void *fdt = (void *)KERNEL_BASE;
 
 const void *get_fdt(void) {
     return fdt;

@@ -25,7 +25,7 @@
 
 #define LOCAL_TRACE 0
 
-static const void *fdt;
+static void *fdt;
 
 // The L3 comes out of reset with only way 0 of its 16 enabled as cache, the rest
 // mapped as L3 LIM scratchpad, and nothing in the boot chain enables them (the vendor
@@ -54,7 +54,7 @@ void platform_early_init(void) {
 
     /* look for a flattened device tree in the second arg passed to us */
     fdt = (void *)lk_boot_args[1];
-    fdt = (const void *)((uintptr_t)fdt + PERIPHERAL_BASE_VIRT);
+    fdt = (void *)((uintptr_t)fdt + PERIPHERAL_BASE_VIRT);
 
     if (LOCAL_TRACE) {
         LTRACEF("dumping FDT at %p\n", fdt);

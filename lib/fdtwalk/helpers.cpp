@@ -556,7 +556,7 @@ status_t fdtwalk_setup_pci(const void *fdt) {
 }
 #endif
 
-status_t fdtwalk_setup_rng_seed(const void *fdt) {
+status_t fdtwalk_setup_rng_seed(void *fdt) {
     if (fdt_check_header(fdt) != 0) {
         LTRACEF("invalid FDT header\n");
         return ERR_NOT_FOUND;
@@ -569,7 +569,7 @@ status_t fdtwalk_setup_rng_seed(const void *fdt) {
     }
 
     int len = 0;
-    const void *seed = fdt_getprop(fdt, chosen_offset, "rng-seed", &len);
+    void *seed = fdt_getprop_w(fdt, chosen_offset, "rng-seed", &len);
     if (!seed || len <= 0) {
         LTRACEF("no rng-seed in /chosen node\n");
         return ERR_NOT_FOUND;
@@ -577,6 +577,10 @@ status_t fdtwalk_setup_rng_seed(const void *fdt) {
 
     dprintf(INFO, "FDT: %d byte random number seed\n", len);
     rand_add_seed(seed, len);
+
+    // A seed is good for one use. A UEFI payload that is handed this device tree gets one of its
+    // own, which says nothing about the state of our generator.
+    arc4random_buf(seed, len);
     return NO_ERROR;
 }
 

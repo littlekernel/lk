@@ -32,7 +32,7 @@
 
 #define LOCAL_TRACE 0
 
-static const void *fdt;
+static void *fdt;
 static volatile uint32_t *power_reset_reg;
 
 void platform_early_init(void) {
