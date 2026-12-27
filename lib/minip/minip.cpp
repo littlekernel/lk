@@ -116,9 +116,7 @@ status_t minip_wait_for_configured(lk_time_t timeout) {
 }
 
 void gen_random_mac_address(uint8_t *mac_addr) {
-    for (size_t i = 0; i < 6; i++) {
-        mac_addr[i] = rand() & 0xff;
-    }
+    arc4random_buf(mac_addr, 6);
     /* unicast and locally administered */
     mac_addr[0] &= ~(1<<0);
     mac_addr[0] |= (1<<1);

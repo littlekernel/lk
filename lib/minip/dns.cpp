@@ -535,7 +535,7 @@ void dns_udp_callback(void *data, size_t len, uint32_t srcaddr, uint16_t srcport
 }
 
 uint16_t dns_random_port(void) {
-    return (uint16_t)(49152 + (unsigned int)rand() % 16384);
+    return (uint16_t)(49152 + arc4random_uniform(16384));
 }
 
 } // anonymous namespace
@@ -574,7 +574,7 @@ status_t dns_resolve(const char *name, ipv4_addr_t *out, lk_time_t timeout) {
         return NO_ERROR;
     }
 
-    uint16_t id = (uint16_t)((unsigned int)rand() >> 8);
+    uint16_t id = (uint16_t)arc4random();
     ssize_t query_len = dns_build_query(query_state.query, sizeof(query_state.query), id,
                                         name, DNS_TYPE_A);
     if (query_len < 0) {

@@ -475,8 +475,7 @@ static uint16_t alloc_ephemeral_port(void) {
     mutex_acquire(&tcp_socket_list_lock);
 
     if (next_ephemeral == 0) {
-        /* rand() returns the raw 32 bit LCG state, negative half the time */
-        next_ephemeral = 49152 + ((unsigned int)rand() % 16384);
+        next_ephemeral = (uint16_t)(49152 + arc4random_uniform(16384));
     }
 
     uint16_t port = 0;
@@ -1837,7 +1836,7 @@ static tcp_socket_t *create_tcp_socket(void) {
     s->mss = DEFAULT_MSS;
     s->rto = TCP_RTO_INITIAL;
 
-    s->tx_win_low = rand();
+    s->tx_win_low = arc4random();
     s->tx_win_high = s->tx_win_low;
     s->tx_highest_seq = s->tx_win_low;
     /* NewReno's recovery point starts at the initial send sequence, so the
@@ -1863,10 +1862,6 @@ status_t tcp_connect(tcp_socket_t **handle, uint32_t addr, uint16_t port) {
     s = create_tcp_socket();
     if (!s)
         return ERR_NO_MEMORY;
-
-    // XXX add some entropy to try to better randomize things
-    lk_bigtime_t t = current_time_hires();
-    rand_add_entropy(&t, sizeof(t));
 
     // look up route to set local address
     ipv4_route_t *route = ipv4_search_route(addr);
