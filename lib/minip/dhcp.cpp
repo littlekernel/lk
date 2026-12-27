@@ -98,7 +98,7 @@ private:
     netif_t *netif_ = nullptr;
 
     volatile bool configured_ = false;
-    uint32_t xid_ = rand();
+    uint32_t xid_ = arc4random();
     enum {
         INITIAL = 0,
         DISCOVER_SENT,

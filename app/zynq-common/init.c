@@ -166,9 +166,7 @@ static void zynq_common_target_init(uint level) {
 
     if (sysparam_read("net0.mac_addr", mac_addr, sizeof(mac_addr)) < (ssize_t)sizeof(mac_addr)) {
         /* couldn't find eth address, make up a random one */
-        for (size_t i = 0; i < sizeof(mac_addr); i++) {
-            mac_addr[i] = rand() & 0xff;
-        }
+        arc4random_buf(mac_addr, sizeof(mac_addr));
 
         /* unicast and locally administered */
         mac_addr[0] &= ~(1<<0);
