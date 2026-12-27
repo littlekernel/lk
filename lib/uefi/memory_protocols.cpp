@@ -32,6 +32,7 @@
 #include <uefi/protocols/gbl_efi_boot_memory_protocol.h>
 #include <uefi/types.h>
 
+#include "defer.h"
 #include "image_permissions.h"
 #include "protocol_table_priv.h"
 #include "uefi_platform.h"
@@ -46,24 +47,21 @@ vmm_aspace_t *old_aspace = nullptr;
 constexpr size_t kHeapSize = 300ul * 1024 * 1024;
 
 void *heap = nullptr;
-void *get_heap() {
-  if (heap == nullptr) {
-    heap = alloc_page(kHeapSize);
-  }
-  return heap;
-}
-
-mspace create_mspace_with_base_limit(void *base, size_t capacity, int locked) {
-  auto space = create_mspace_with_base(get_heap(), kHeapSize, 1);
-  mspace_set_footprint_limit(space, capacity);
-  return space;
-}
-
 mspace space = nullptr;
 
 mspace get_mspace() {
-  if (space == nullptr) {
-    space = create_mspace_with_base_limit(get_heap(), kHeapSize, 1);
+  if (space != nullptr) {
+    return space;
+  }
+  if (heap == nullptr) {
+    heap = alloc_page(kHeapSize);
+  }
+  if (heap == nullptr) {
+    return nullptr;
+  }
+  space = create_mspace_with_base(heap, kHeapSize, 1);
+  if (space != nullptr) {
+    mspace_set_footprint_limit(space, kHeapSize);
   }
   return space;
 }
@@ -126,30 +124,48 @@ vmm_aspace_t *set_boot_aspace() {
 }
 
 __WEAK void *alloc_page(size_t size, size_t align_log2) {
+  if (size == 0 || size > SIZE_MAX - (PAGE_SIZE - 1)) {
+    return nullptr;
+  }
   size = ROUNDUP(size, PAGE_SIZE);
-  auto aspace = set_boot_aspace();
-  paddr_t pa{};
-  size_t allocated =
-      pmm_alloc_contiguous(size / PAGE_SIZE, align_log2, &pa, nullptr);
-  if (allocated != size / PAGE_SIZE) {
+  const size_t page_count = size / PAGE_SIZE;
+  if (page_count > UINT_MAX) {
+    return nullptr;
+  }
+  auto *aspace = set_boot_aspace();
+  if (aspace == nullptr) {
+    return nullptr;
+  }
+  struct list_node pages;
+  list_initialize(&pages);
+  DEFER { pmm_free(&pages); };
+  paddr_t pa = 0;
+  const size_t allocated = pmm_alloc_contiguous(
+      static_cast<uint>(page_count), static_cast<uint8_t>(align_log2), &pa,
+      &pages);
+  if (allocated != page_count) {
     printf("Failed to allocate physical memory size %zu\n", size);
     return nullptr;
   }
   // General UEFI allocations (including the heap) are writable, not executable.
   vmm_aspace_lock(aspace);
-  status_t ret = arch_mmu_map(&aspace->arch_aspace, pa, pa, size / PAGE_SIZE,
-                              ARCH_MMU_FLAG_PERM_READ | ARCH_MMU_FLAG_PERM_WRITE);
+  const status_t ret = arch_mmu_map(
+      &aspace->arch_aspace, pa, pa, page_count,
+      ARCH_MMU_FLAG_PERM_READ | ARCH_MMU_FLAG_PERM_WRITE);
   vmm_aspace_unlock(aspace);
   if (ret != NO_ERROR) {
     printf("Failed to arch_mmu_map(0x%lx)\n", pa);
     return nullptr;
   }
-  status_t err{};
-  err = vmm_reserve_space(aspace, "uefi_program", size, pa);
-  if (err) {
+  const status_t err = vmm_reserve_space(aspace, "uefi_program", size, pa);
+  if (err != NO_ERROR) {
+    vmm_aspace_lock(aspace);
+    arch_mmu_unmap(&aspace->arch_aspace, pa, page_count);
+    vmm_aspace_unlock(aspace);
     printf("Failed to vmm_reserve_space for uefi program %d\n", err);
     return nullptr;
   }
+  while (list_remove_head(&pages)) {}
   return reinterpret_cast<void *>(pa);
 }
 
@@ -157,8 +173,18 @@ __WEAK void *alloc_page(void *addr, size_t size, size_t align_log2) {
   if (addr == nullptr) {
     return alloc_page(size, align_log2);
   }
-  auto aspace = set_boot_aspace();
+  if (size == 0 || size > SIZE_MAX - (PAGE_SIZE - 1) ||
+      !IS_PAGE_ALIGNED(reinterpret_cast<uintptr_t>(addr))) {
+    return nullptr;
+  }
   size = ROUNDUP(size, PAGE_SIZE);
+  if (size / PAGE_SIZE > UINT_MAX) {
+    return nullptr;
+  }
+  auto *aspace = set_boot_aspace();
+  if (aspace == nullptr) {
+    return nullptr;
+  }
   const uint page_count = static_cast<uint>(size / PAGE_SIZE);
   struct list_node pages;
   list_initialize(&pages);
@@ -193,17 +219,30 @@ __WEAK void *alloc_page(void *addr, size_t size, size_t align_log2) {
 
 EfiStatus allocate_pages(EfiAllocatorType type, EfiMemoryType memory_type,
                          size_t pages, EfiPhysicalAddr *memory) {
-  if (memory == nullptr || pages == 0 || pages > SIZE_MAX / PAGE_SIZE) {
+  if (memory == nullptr || pages == 0 || pages > SIZE_MAX / PAGE_SIZE ||
+      type >= EFI_ALLOCATOR_TYPE_MAX_ALLOCATE_TYPE) {
     return EFI_STATUS_INVALID_PARAMETER;
   }
-  if (type == EFI_ALLOCATOR_TYPE_ALLOCATE_MAX_ADDRESS && *memory < 0xFFFFFFFF) {
+  if (type == EFI_ALLOCATOR_TYPE_ALLOCATE_ADDRESS) {
     LTRACEF("%d, %d, %zu, 0x%llx unsupported\n", type, memory_type, pages,
             *memory);
     return EFI_STATUS_UNSUPPORTED;
   }
-  void *allocation = alloc_page(pages * PAGE_SIZE);
-  if (!allocation) {
+  const size_t bytes = pages * PAGE_SIZE;
+  if (type == EFI_ALLOCATOR_TYPE_ALLOCATE_MAX_ADDRESS && *memory < bytes - 1) {
     return EFI_STATUS_OUT_OF_RESOURCES;
+  }
+  void *allocation = alloc_page(bytes);
+  if (allocation == nullptr) {
+    return EFI_STATUS_OUT_OF_RESOURCES;
+  }
+  if (type == EFI_ALLOCATOR_TYPE_ALLOCATE_MAX_ADDRESS) {
+    const EfiPhysicalAddr end =
+        reinterpret_cast<EfiPhysicalAddr>(allocation) + bytes - 1;
+    if (end > *memory) {
+      free_pages(allocation, pages);
+      return EFI_STATUS_OUT_OF_RESOURCES;
+    }
   }
   // EFI clients write or relocate code after AllocatePages() returns. Without
   // EFI_MEMORY_ATTRIBUTE_PROTOCOL there is no later RW -> RX transition, so
@@ -228,7 +267,11 @@ EfiStatus allocate_pages(EfiAllocatorType type, EfiMemoryType memory_type,
 }
 
 __WEAK void *uefi_malloc(size_t size) {
-  return mspace_malloc(get_mspace(), size);
+  mspace m = get_mspace();
+  if (m == nullptr) {
+    return nullptr;
+  }
+  return mspace_malloc(m, size);
 }
 
 __WEAK EfiStatus allocate_pool(EfiMemoryType pool_type, size_t size,
@@ -240,7 +283,12 @@ __WEAK EfiStatus allocate_pool(EfiMemoryType pool_type, size_t size,
     *buf = nullptr;
     return EFI_STATUS_SUCCESS;
   }
-  *buf = mspace_malloc(get_mspace(), size);
+  mspace m = get_mspace();
+  if (m == nullptr) {
+    *buf = nullptr;
+    return EFI_STATUS_OUT_OF_RESOURCES;
+  }
+  *buf = mspace_malloc(m, size);
   if (*buf != nullptr) {
     return EFI_STATUS_SUCCESS;
   }
@@ -248,7 +296,10 @@ __WEAK EfiStatus allocate_pool(EfiMemoryType pool_type, size_t size,
 }
 
 __WEAK EfiStatus free_pool(void *mem) {
-  mspace_free(get_mspace(), mem);
+  if (mem == nullptr || space == nullptr) {
+    return EFI_STATUS_INVALID_PARAMETER;
+  }
+  mspace_free(space, mem);
   return EFI_STATUS_SUCCESS;
 }
 
@@ -366,6 +417,9 @@ EfiStatus get_boot_buffer(struct GblEfiBootMemoryProtocol* self,
                           /* in */ GblEfiBootBufferType buf_type,
                           /* out */ size_t* size,
                           /* out */ void** addr) {
+  if (size == nullptr || addr == nullptr) {
+    return EFI_STATUS_INVALID_PARAMETER;
+  }
   for (auto& slot : boot_buffer_slots) {
     if (slot.type != buf_type) {
       continue;
