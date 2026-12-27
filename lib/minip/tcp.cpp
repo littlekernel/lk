@@ -1910,9 +1910,11 @@ status_t tcp_connect(tcp_socket_t **handle, uint32_t addr, uint16_t port) {
     // block until the handshake concludes one way or the other
     event_wait(&s->connect_event);
 
+    /* A peer that sends its piece and closes at once can get as far as its FIN before we run.
+     * That is still a connection, with its data waiting to be read. */
     status_t err = NO_ERROR;
     mutex_acquire(&s->lock);
-    if (s->state != STATE_ESTABLISHED) {
+    if (s->state != STATE_ESTABLISHED && s->state != STATE_CLOSE_WAIT) {
         err = ERR_CHANNEL_CLOSED;
     }
     mutex_release(&s->lock);

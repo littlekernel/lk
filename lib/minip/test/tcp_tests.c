@@ -765,8 +765,8 @@ struct inject_frame {
     tcp_header_inject_t tcp;
 } __PACKED;
 
-static void build_tcp_frame(struct inject_frame *f, ipv4_addr_t src_ip, uint16_t src_port,
-                            uint16_t dst_port, uint16_t flags, uint32_t seq) {
+static void build_tcp_frame_ack(struct inject_frame *f, ipv4_addr_t src_ip, uint16_t src_port,
+                                uint16_t dst_port, uint16_t flags, uint32_t seq, uint32_t ack) {
     netif_t *n = testnetif_get();
 
     memset(f, 0, sizeof(*f));
@@ -786,6 +786,7 @@ static void build_tcp_frame(struct inject_frame *f, ipv4_addr_t src_ip, uint16_t
     f->tcp.source_port = htons(src_port);
     f->tcp.dest_port = htons(dst_port);
     f->tcp.seq_num = htonl(seq);
+    f->tcp.ack_num = htonl(ack);
     f->tcp.length_flags = htons((uint16_t)((sizeof(f->tcp) / 4) << 12 | flags));
     f->tcp.win_size = htons(4096);
 
@@ -799,8 +800,14 @@ static void build_tcp_frame(struct inject_frame *f, ipv4_addr_t src_ip, uint16_t
     f->tcp.checksum = cksum_pheader(&pheader, &f->tcp, sizeof(f->tcp));
 }
 
-/* scan the capture ring for a TCP frame to dst_mac with the given flags */
-static bool wait_for_tcp_frame(const uint8_t *dst_mac, uint16_t flags, lk_time_t timeout) {
+static void build_tcp_frame(struct inject_frame *f, ipv4_addr_t src_ip, uint16_t src_port,
+                            uint16_t dst_port, uint16_t flags, uint32_t seq) {
+    build_tcp_frame_ack(f, src_ip, src_port, dst_port, flags, seq, 0);
+}
+
+/* scan the capture ring for a TCP frame to dst_mac with the given flags, copied to out if given */
+static bool wait_for_tcp_frame(const uint8_t *dst_mac, uint16_t flags, lk_time_t timeout,
+                               struct inject_frame *out) {
     for (lk_time_t waited = 0; waited <= timeout; waited += 10) {
         for (uint idx = 0; idx < TESTNETIF_CAPTURE_FRAMES; idx++) {
             uint8_t frame[TESTNETIF_CAPTURE_BYTES];
@@ -815,6 +822,9 @@ static bool wait_for_tcp_frame(const uint8_t *dst_mac, uint16_t flags, lk_time_t
                 continue;
             }
             if ((ntohs(f->tcp.length_flags) & 0x3f) == flags) {
+                if (out) {
+                    *out = *f;
+                }
                 return true;
             }
         }
@@ -839,8 +849,73 @@ static bool rst_on_closed_port(void) {
     build_tcp_frame(&f, peer_ip, 4321, TCP_TEST_PORT_BASE + 99, 0x02 /* SYN */, 1000);
     ASSERT_EQ(NO_ERROR, testnetif_inject(&f, sizeof(f)), "");
 
-    EXPECT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x04 /* RST */, 2000),
+    EXPECT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x04 /* RST */, 2000, NULL),
                 "a RST should have been transmitted");
+
+    END_TEST;
+}
+
+static int connect_peer_worker(void *arg) {
+    struct connect_result *res = (struct connect_result *)arg;
+    res->err = tcp_connect(&res->sock, IPV4(10, 99, 0, 99), res->port);
+    return 0;
+}
+
+/* The peer accepts and closes before the connecting thread gets to run again. The thread is kept
+ * waiting by sharing a cpu with this one at a lower priority; the peer is played by hand. */
+static bool connect_then_remote_close(void) {
+    BEGIN_TEST;
+
+    testnetif_get();
+    const ipv4_addr_t peer_ip = IPV4(10, 99, 0, 99);
+    arp_cache_update(peer_ip, testnetif_peer_mac());
+
+    /* nothing we send comes back; the capture ring still sees it */
+    testnetif_faults_t faults = { .drop_every = 1 };
+    testnetif_configure(&faults);
+
+    const int old_cpu = thread_pinned_cpu(get_current_thread());
+    thread_set_pinned_cpu(get_current_thread(), 0);
+
+    const uint16_t port = TCP_TEST_PORT_BASE + 16;
+    struct connect_result res = { .port = port, .err = 1 };
+    thread_t *t = thread_create("tcp test connect", &connect_peer_worker, &res, LOW_PRIORITY,
+                                DEFAULT_STACK_SIZE);
+    thread_set_pinned_cpu(t, 0);
+    thread_resume(t);
+
+    struct inject_frame syn;
+    bool ok = wait_for_tcp_frame(testnetif_peer_mac(), 0x02 /* SYN */, 5000, &syn);
+    EXPECT_TRUE(ok, "no SYN");
+    if (ok) {
+        const uint16_t local_port = ntohs(syn.tcp.source_port);
+        const uint32_t ack = ntohl(syn.tcp.seq_num) + 1;
+        struct inject_frame f;
+        build_tcp_frame_ack(&f, peer_ip, port, local_port, 0x12 /* SYN|ACK */, 5000, ack);
+        EXPECT_EQ(NO_ERROR, testnetif_inject(&f, sizeof(f)), "");
+        build_tcp_frame_ack(&f, peer_ip, port, local_port, 0x11 /* FIN|ACK */, 5001, ack);
+        EXPECT_EQ(NO_ERROR, testnetif_inject(&f, sizeof(f)), "");
+
+        /* hold the cpu, without blocking, while the netstack thread goes through both */
+        spin(20 * 1000);
+    }
+
+    EXPECT_EQ(NO_ERROR, thread_join(t, NULL, 15000), "");
+    thread_set_pinned_cpu(get_current_thread(), old_cpu);
+    EXPECT_EQ(NO_ERROR, res.err, "it did connect");
+    ASSERT_NONNULL(res.sock, "");
+
+    uint8_t b;
+    EXPECT_EQ(ERR_CHANNEL_CLOSED, tcp_read(res.sock, &b, 1), "and was then closed");
+    EXPECT_EQ(NO_ERROR, tcp_close(res.sock), "");
+
+    /* a reset, so our FIN isn't retransmitted into the void */
+    if (ok) {
+        struct inject_frame f;
+        build_tcp_frame(&f, peer_ip, port, ntohs(syn.tcp.source_port), 0x04 /* RST */, 5002);
+        EXPECT_EQ(NO_ERROR, testnetif_inject(&f, sizeof(f)), "");
+    }
+    testnetif_configure(NULL);
 
     END_TEST;
 }
@@ -926,5 +1001,6 @@ RUN_TEST(close_with_unacked_data)
 RUN_TEST(fast_retransmit)
 RUN_TEST(congestion_window)
 RUN_TEST(rst_on_closed_port)
+RUN_TEST(connect_then_remote_close)
 RUN_TEST(ipv4_input_validation)
 END_TEST_CASE(tcp_tests)

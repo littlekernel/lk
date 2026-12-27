@@ -83,6 +83,8 @@ status_t udp_close(udp_socket_t *handle);
 /* tcp */
 typedef struct tcp_socket tcp_socket_t;
 
+// Connect and wait for the handshake to finish. Succeeds even if the peer has already closed its
+// side again. *handle is set on ERR_CHANNEL_CLOSED too (refused or no answer), and needs closing.
 status_t tcp_connect(tcp_socket_t **handle, uint32_t addr, uint16_t port);
 status_t tcp_open_listen(tcp_socket_t **handle, uint16_t port);
 status_t tcp_accept_timeout(tcp_socket_t *listen_socket, tcp_socket_t **accept_socket, lk_time_t timeout);
