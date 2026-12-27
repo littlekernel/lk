@@ -21,6 +21,7 @@
 #include <lib/bio.h>
 #include <lib/watchdog.h>
 #include <libfdt.h>
+#include <lk/compiler.h>
 #include <lk/err.h>
 #include <lk/trace.h>
 #include <platform.h>
@@ -279,16 +280,11 @@ __WEAK EfiStatus set_watchdog_timer(size_t timeout, uint64_t watchdog_code,
 
 namespace {
 
-struct EfiEraseBlockInterface {
-  EfiEraseBlockProtocol protocol;
-  bdev_t* dev;
-};
-
 EfiStatus erase_blocks(EfiEraseBlockProtocol* self, uint32_t media_id,
                        uint64_t lba, EfiEraseBlockToken* token, size_t size) {
   LTRACEF("media_id=%d, lba=0x%llx, token=%p, size=0x%zx\n", media_id, lba,
           token, size);
-  bdev_t* dev = reinterpret_cast<EfiEraseBlockInterface*>(self)->dev;
+  bdev_t* dev = containerof(self, TrackedBdev, erase_block)->dev;
   if (dev == NULL) {
     LTRACEF("block dev is NULL\n");
     return EFI_STATUS_NO_MEDIA;
@@ -310,6 +306,11 @@ EfiStatus erase_blocks(EfiEraseBlockProtocol* self, uint32_t media_id,
     return EFI_STATUS_DEVICE_ERROR;
   }
   return EFI_STATUS_SUCCESS;
+}
+
+EfiStatus close_efi_erase_block_protocol(EfiHandle handle) {
+  return close_tracked_bdev(static_cast<const char*>(handle),
+                            BlockProtocolSlot::kEraseBlock);
 }
 
 EfiStatus avb_read_partition_attributes(
@@ -452,33 +453,20 @@ EfiStatus rng_get_rng(EfiRngProtocol* self, const EfiRngAlgorithm* rng_algorithm
 }  // namespace
 
 __WEAK EfiStatus open_efi_erase_block_protocol(EfiHandle handle, const void** intf) {
-  auto* device_name = static_cast<const char*>(handle);
-  LTRACEF("handle=%p (%s)\n", handle, device_name);
-  bdev_t* dev = nullptr;
-  EfiStatus status = open_tracked_bdev(device_name, &dev);
+  LTRACEF("handle=%p\n", handle);
+  TrackedBdev* tracked = nullptr;
+  const EfiStatus status = open_tracked_bdev(
+      static_cast<const char*>(handle), BlockProtocolSlot::kEraseBlock,
+      &tracked);
   if (status != EFI_STATUS_SUCCESS) {
     return status;
   }
-  bool close_dev_on_failure = true;
-  DEFER {
-    if (close_dev_on_failure) {
-      close_tracked_bdev(device_name);
-    }
-  };
-  auto* p = reinterpret_cast<EfiEraseBlockInterface*>(
-      uefi_malloc(sizeof(EfiEraseBlockInterface)));
-  if (p == nullptr) {
-    return EFI_STATUS_OUT_OF_RESOURCES;
-  }
-  memset(p, 0, sizeof(*p));
-  p->dev = dev;
-  p->protocol = {
+  tracked->erase_block = {
       .revision = EFI_ERASE_BLOCK_PROTOCOL_REVISION,
       .erase_length_granularity = 1,  // Erase block size == 1 filesystem block
       .erase_blocks = erase_blocks,
   };
-  *intf = p;
-  close_dev_on_failure = false;
+  *intf = &tracked->erase_block;
   return EFI_STATUS_SUCCESS;
 }
 
@@ -561,7 +549,7 @@ UEFI_DEFAULT_PROTOCOL(EFI_TIMESTAMP_PROTOCOL_GUID,
                       .get_instance = get_timestamp_protocol);
 UEFI_DEFAULT_PROTOCOL(EFI_ERASE_BLOCK_PROTOCOL_GUID,
                       .open = open_efi_erase_block_protocol,
-                      .close = close_block_device,
+                      .close = close_efi_erase_block_protocol,
                       .list_handles = list_block_devices);
 UEFI_DEFAULT_PROTOCOL(
     GBL_EFI_AVB_PROTOCOL_GUID,

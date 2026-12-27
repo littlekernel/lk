@@ -423,12 +423,26 @@ bool block_io_protocol() {
   ASSERT_EQ(references + 1,
             atomic_load_explicit(&disk.dev.ref, memory_order_relaxed),
             "an open holds the device");
+  const void *reopened = nullptr;
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
+            services.open_protocol(disk.handle(), &EFI_BLOCK_IO_PROTOCOL_GUID,
+                                   &reopened, nullptr, nullptr, 0));
+  ASSERT_TRUE(reopened == intf, "reopening reuses the tracked interface");
+  ASSERT_EQ(references + 1,
+            atomic_load_explicit(&disk.dev.ref, memory_order_relaxed),
+            "reopening shares the bio reference");
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
+            services.close_protocol(disk.handle(), &EFI_BLOCK_IO_PROTOCOL_GUID,
+                                    nullptr, nullptr));
+  ASSERT_EQ(references + 1,
+            atomic_load_explicit(&disk.dev.ref, memory_order_relaxed),
+            "closing one open leaves the second holding the device");
   ASSERT_EQ(EFI_STATUS_SUCCESS,
             services.close_protocol(disk.handle(), &EFI_BLOCK_IO_PROTOCOL_GUID,
                                     nullptr, nullptr));
   ASSERT_EQ(references,
             atomic_load_explicit(&disk.dev.ref, memory_order_relaxed),
-            "the close releases it");
+            "the last close releases it");
   END_TEST;
 }
 
@@ -459,6 +473,10 @@ bool block_io2_protocol() {
             services.open_protocol(disk.handle(), &EFI_BLOCK_IO2_PROTOCOL_GUID,
                                    &intf, nullptr, nullptr, 0));
   const auto *block_io2 = static_cast<const EfiBlockIo2Protocol *>(intf);
+  ASSERT_FALSE(block_io2->media->logical_partition);
+  ASSERT_FALSE(block_io2->media->removable_media);
+  ASSERT_FALSE(block_io2->media->read_only);
+  ASSERT_EQ(0u, block_io2->media->media_id);
   ASSERT_EQ(TestDisk::kBlockCount - 1, block_io2->media->last_block);
   ASSERT_EQ(references + 1,
             atomic_load_explicit(&disk.dev.ref, memory_order_relaxed),
@@ -610,6 +628,87 @@ bool open_without_interface_pointer() {
   END_TEST;
 }
 
+bool block_protocol_lifecycle() {
+  BEGIN_TEST;
+  TestDisk disk;
+  ASSERT_NONNULL(disk.handle());
+  const EfiBootService services = boot_services();
+  const int references =
+      atomic_load_explicit(&disk.dev.ref, memory_order_relaxed);
+
+  // Closing a device that has never been opened returns NOT_FOUND.
+  ASSERT_EQ(EFI_STATUS_NOT_FOUND,
+            services.close_protocol(disk.handle(), &EFI_BLOCK_IO_PROTOCOL_GUID,
+                                    nullptr, nullptr));
+  ASSERT_EQ(references,
+            atomic_load_explicit(&disk.dev.ref, memory_order_relaxed));
+
+  const void *io = nullptr;
+  const void *io2 = nullptr;
+  const void *erase = nullptr;
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
+            services.open_protocol(disk.handle(), &EFI_BLOCK_IO_PROTOCOL_GUID,
+                                   &io, nullptr, nullptr, 0));
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
+            services.open_protocol(disk.handle(), &EFI_BLOCK_IO2_PROTOCOL_GUID,
+                                   &io2, nullptr, nullptr, 0));
+  // Closing an unopened protocol on an open device returns NOT_FOUND without
+  // disturbing other open protocols.
+  ASSERT_EQ(EFI_STATUS_NOT_FOUND,
+            services.close_protocol(disk.handle(),
+                                    &EFI_ERASE_BLOCK_PROTOCOL_GUID, nullptr,
+                                    nullptr));
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
+            services.open_protocol(disk.handle(),
+                                   &EFI_ERASE_BLOCK_PROTOCOL_GUID, &erase,
+                                   nullptr, nullptr, 0));
+  ASSERT_EQ(references + 1,
+            atomic_load_explicit(&disk.dev.ref, memory_order_relaxed),
+            "protocols on the same disk share one bio reference");
+
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
+            services.close_protocol(disk.handle(), &EFI_BLOCK_IO2_PROTOCOL_GUID,
+                                    nullptr, nullptr));
+  ASSERT_EQ(EFI_STATUS_NOT_FOUND,
+            services.close_protocol(disk.handle(), &EFI_BLOCK_IO2_PROTOCOL_GUID,
+                                    nullptr, nullptr));
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
+            services.close_protocol(disk.handle(),
+                                    &EFI_ERASE_BLOCK_PROTOCOL_GUID, nullptr,
+                                    nullptr));
+  ASSERT_EQ(references + 1,
+            atomic_load_explicit(&disk.dev.ref, memory_order_relaxed),
+            "closing other protocols leaves BlockIo holding the device");
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
+            services.close_protocol(disk.handle(), &EFI_BLOCK_IO_PROTOCOL_GUID,
+                                    nullptr, nullptr));
+  ASSERT_EQ(references,
+            atomic_load_explicit(&disk.dev.ref, memory_order_relaxed),
+            "closing the last protocol releases the bio reference");
+  ASSERT_EQ(EFI_STATUS_NOT_FOUND,
+            services.close_protocol(disk.handle(), &EFI_BLOCK_IO_PROTOCOL_GUID,
+                                    nullptr, nullptr));
+  ASSERT_EQ(references,
+            atomic_load_explicit(&disk.dev.ref, memory_order_relaxed));
+
+  // Repeated open/close cycles must release their tracked interfaces cleanly
+  // without touching the UEFI pool.
+  for (int i = 0; i < 32; ++i) {
+    const void *intf = nullptr;
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              services.open_protocol(disk.handle(), &EFI_BLOCK_IO_PROTOCOL_GUID,
+                                     &intf, nullptr, nullptr, 0));
+    ASSERT_NONNULL(intf);
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              services.close_protocol(disk.handle(),
+                                      &EFI_BLOCK_IO_PROTOCOL_GUID, nullptr,
+                                      nullptr));
+  }
+  ASSERT_EQ(references,
+            atomic_load_explicit(&disk.dev.ref, memory_order_relaxed));
+  END_TEST;
+}
+
 BEGIN_TEST_CASE(uefi_protocol_tests)
 RUN_TEST(protocol_without_provider)
 RUN_TEST(protocols_from_platform_functions)
@@ -622,6 +721,7 @@ RUN_TEST(device_path_protocol)
 RUN_TEST(block_io_protocol)
 RUN_TEST(block_io2_protocol)
 RUN_TEST(erase_block_protocol)
+RUN_TEST(block_protocol_lifecycle)
 RUN_TEST(platform_replaces_default)
 RUN_TEST(platform_withholds_default)
 RUN_TEST(open_without_interface_pointer)
