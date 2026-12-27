@@ -16,3 +16,6 @@
 #ifndef ULLONG_MAX
 #define ULLONG_MAX (__LONG_LONG_MAX__ * 2ULL + 1)
 #endif
+
+/* POSIX: the most getentropy() returns in one call */
+#define GETENTROPY_MAX 256

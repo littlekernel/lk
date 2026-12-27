@@ -857,7 +857,6 @@ status_t norfs_mount_fs(uint32_t offset) {
 
     list_initialize(&inode_list);
     flash_nor_begin(NORFS_BANK);
-    srand(current_time());
 
     total_remaining_space = NORFS_AVAILABLE_SPACE;
     num_free_blocks = 0;

@@ -67,7 +67,7 @@ static bool basic(void) {
     END_TEST;
 }
 
-bool random(void) {
+bool random_chunks(void) {
     BEGIN_TEST;
 
     cbuf_t cbuf;
@@ -369,7 +369,7 @@ static bool read_etc_tests(void) {
 
 BEGIN_TEST_CASE(cbuf_tests)
 RUN_TEST(basic)
-RUN_TEST(random)
+RUN_TEST(random_chunks)
 RUN_TEST(is_full_edge_cases)
 RUN_TEST(is_full_wraparound)
 RUN_TEST(peek_tests)

@@ -38,7 +38,8 @@ Core kernel:
 
 ### `/lib/`
 Libraries, each its own module, pulled in by projects as needed. Some of the larger ones:
-- `libc/`, `libcpp/` - minimal C library, freestanding subset of the C++ standard library
+- `libc/`, `libcpp/` - minimal C library (with the random number generators, see
+  [random.md](random.md)), freestanding subset of the C++ standard library
 - `lktl/` - LK's own C++ library (namespace `lk`), header only
 - `heap/` - heap front end with selectable allocators (miniheap, dlmalloc, cmpctmalloc)
 - `console/` - command line console; `app/shell` puts a prompt on it
