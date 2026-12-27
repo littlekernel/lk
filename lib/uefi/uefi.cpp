@@ -36,6 +36,7 @@
 #include <uefi/system_table.h>
 
 #include "blockio_protocols.h"
+#include "blockio2_protocols.h"
 #include "boot_service_provider.h"
 #include "charset.h"
 #include "configuration_table.h"
@@ -408,6 +409,17 @@ int load_sections_and_execute(ImageReader *reader,
   finish_table_header(&boot_service.hdr, sizeof(boot_service));
   finish_table_header(&runtime_service.hdr, sizeof(runtime_service));
   finish_table_header(&table.header, sizeof(table));
+  // Drain any in-flight BlockIo2 reads first while the image stack, events,
+  // buffers, and block devices are still alive. Never continue teardown if
+  // in-flight I/O refuses to drain, as late completions would corrupt freed
+  // memory.
+  DEFER {
+    const status_t drain_err = drain_async_block_io();
+    if (drain_err != NO_ERROR) {
+      panic("uefi: timed out draining in-flight BlockIo2 async reads (%d)\n",
+            drain_err);
+    }
+  };
   LTRACEF("Calling kernel with stack [%p, %p]\n", stack, stack + kStackSize - 1);
   // The application gets its LoadedImage as the handle of its image.
   int ret = static_cast<int>(

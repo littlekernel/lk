@@ -41,6 +41,18 @@ EfiStatus wait_for_event(size_t num_events, EfiEvent *event, size_t *index);
 // Safe to call from interrupt context
 EfiStatus signal_event(EfiEvent event);
 
+// Marks |event| signaled (or queues its NOTIFY_SIGNAL callback) without
+// dispatching notifications on the current thread. Sets |*needs_dispatch| (if
+// non-null) when the caller is on the event's creator thread with interrupts
+// enabled and should call dispatch_pending_events() once safe to re-enter UEFI
+// callbacks. Safe to call from interrupt context.
+EfiStatus signal_event_no_dispatch(EfiEvent event,
+                                   bool *needs_dispatch = nullptr);
+
+// Dispatches any pending NOTIFY_SIGNAL callbacks created by the current thread.
+// Returns true if any callback ran. Must not be called from interrupt context.
+bool dispatch_pending_events();
+
 EfiStatus check_event(EfiEvent event);
 
 EfiStatus create_event(EfiEventType type, EfiTpl notify_tpl,

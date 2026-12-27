@@ -72,9 +72,11 @@ enum handler_return uefi_timer_callback(timer_t *, lk_time_t, void *arg) {
   return INT_RESCHEDULE;
 }
 
+}  // namespace
+
 // Drains pending NOTIFY_SIGNAL callbacks created by the current thread.
 // Returns true if any callback ran (which may have signalled another event).
-bool process_pending_events() {
+bool dispatch_pending_events() {
   thread_t *curr = get_current_thread();
   DispatchFrame frame = {LIST_INITIAL_CLEARED_VALUE, curr};
   {
@@ -131,8 +133,6 @@ bool process_pending_events() {
   return dispatched;
 }
 
-}  // namespace
-
 EfiStatus wait_for_event(size_t num_events, EfiEvent *event, size_t *index) {
   if (num_events == 0 || event == nullptr || index == nullptr) {
     return EFI_STATUS_INVALID_PARAMETER;
@@ -149,7 +149,7 @@ EfiStatus wait_for_event(size_t num_events, EfiEvent *event, size_t *index) {
   // callbacks (such as TIMER | NOTIFY_SIGNAL) that may signal one of the
   // waited-on events.
   while (true) {
-    process_pending_events();
+    dispatch_pending_events();
     for (size_t i = 0; i < num_events; i++) {
       auto *ev = reinterpret_cast<EfiEventImpl *>(event[i]);
       if (event_wait_timeout(&ev->ev, 0) == NO_ERROR) {
@@ -161,7 +161,7 @@ EfiStatus wait_for_event(size_t num_events, EfiEvent *event, size_t *index) {
       auto *ev = reinterpret_cast<EfiEventImpl *>(event[i]);
       const status_t status = event_wait_timeout(&ev->ev, 10);
       if (status == ERR_TIMED_OUT) {
-        if (process_pending_events()) {
+        if (dispatch_pending_events()) {
           break;
         }
         continue;
@@ -175,7 +175,10 @@ EfiStatus wait_for_event(size_t num_events, EfiEvent *event, size_t *index) {
   }
 }
 
-EfiStatus signal_event(EfiEvent e) {
+EfiStatus signal_event_no_dispatch(EfiEvent e, bool *needs_dispatch) {
+  if (needs_dispatch != nullptr) {
+    *needs_dispatch = false;
+  }
   if (e == nullptr) {
     return EFI_STATUS_INVALID_PARAMETER;
   }
@@ -201,17 +204,28 @@ EfiStatus signal_event(EfiEvent e) {
           event, get_current_thread()->name, creator_thread->name);
       return EFI_STATUS_SUCCESS;
     }
-    process_pending_events();
+    if (needs_dispatch != nullptr) {
+      *needs_dispatch = true;
+    }
     return EFI_STATUS_SUCCESS;
   }
   event_signal(&event->ev, !arch_ints_disabled());
   return EFI_STATUS_SUCCESS;
 }
 
+EfiStatus signal_event(EfiEvent e) {
+  bool needs_dispatch = false;
+  const EfiStatus status = signal_event_no_dispatch(e, &needs_dispatch);
+  if (needs_dispatch) {
+    dispatch_pending_events();
+  }
+  return status;
+}
+
 EfiStatus create_event(EfiEventType type, EfiTpl notify_tpl,
                        EfiEventNotify notify_fn, void *notify_ctx,
                        EfiEvent *event) {
-  process_pending_events();
+  dispatch_pending_events();
   if (event == nullptr) {
     return EFI_STATUS_INVALID_PARAMETER;
   }
@@ -255,7 +269,7 @@ EfiStatus check_event(EfiEvent e) {
   // Events can get signaled from interrupt context, in which we don't
   // call the callback. check_event is called from the UEFI app thread, so
   // dispatch any pending notifications here.
-  process_pending_events();
+  dispatch_pending_events();
   if (e == nullptr) {
     // Some UEFI applications repeatedly call check_event(NULL) to poll for
     // completed events. Use exponential backoff when no events completed.

@@ -22,6 +22,7 @@
 #include <limits.h>
 #include <lib/cksum.h>
 #include <lk/compiler.h>
+#include <lk/err.h>
 #include <lk/list.h>
 #include <lk/trace.h>
 #include <stdio.h>
@@ -36,6 +37,7 @@
 #include <uefi/protocols/loaded_image_protocol.h>
 #include <uefi/types.h>
 
+#include "blockio2_protocols.h"
 #include "charset.h"
 #include "events.h"
 #include "io_stack.h"
@@ -383,15 +385,26 @@ EfiStatus free_pages(EfiPhysicalAddr memory, size_t pages) {
   return ::free_pages(reinterpret_cast<void *>(memory), pages);
 }
 
-// ExitBootServices() stops the timers before it calls the platform's
-// exit_boot_services(): one that went on firing would write to an event in
-// memory that is the OS loader's from then on. They stay stopped when the
-// platform refuses the call, after which an application is left with the
-// memory services alone.
+// ExitBootServices() stops the timers and drains in-flight async block I/O
+// before it calls the platform's exit_boot_services(): any callback that went
+// on running would write to an event or buffer in memory that is the OS
+// loader's from then on. They stay stopped when the platform refuses the call,
+// after which an application is left with the memory services alone.
+EfiStatus stop_timers_and_exit_boot_services_impl(void *image_handle,
+                                                  size_t map_key) {
+  cancel_all_timers();
+  const status_t err = drain_async_block_io();
+  if (err != NO_ERROR) {
+    printf("ExitBootServices timed out draining async block I/O (%d)\n", err);
+    return EFI_STATUS_DEVICE_ERROR;
+  }
+  return exit_boot_services(image_handle, map_key);
+}
+
 EfiStatus stop_timers_and_exit_boot_services(EfiHandle image_handle,
                                              size_t map_key) {
-  cancel_all_timers();
-  return exit_boot_services(image_handle, map_key);
+  return call_on_io_stack(stop_timers_and_exit_boot_services_impl,
+                          const_cast<void *>(image_handle), map_key);
 }
 
 } // namespace

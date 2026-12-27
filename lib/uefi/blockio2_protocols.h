@@ -17,7 +17,16 @@
 
 #pragma once
 
+#include <sys/types.h>
 #include <uefi/types.h>
 
 EfiStatus open_async_block_device(EfiHandle handle, const void **intf);
 EfiStatus close_async_block_device(EfiHandle handle);
+
+constexpr lk_time_t kAsyncIoDrainTimeoutMs = 5000;
+
+// Waits for all in-flight BlockIo2 asynchronous reads to complete. Keeps
+// waiting while reads are making progress, and returns ERR_TIMED_OUT if
+// |stall_timeout_ms| milliseconds pass with no completion.
+status_t drain_async_block_io(
+    lk_time_t stall_timeout_ms = kAsyncIoDrainTimeoutMs);
