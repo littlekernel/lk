@@ -262,9 +262,76 @@ static const console_cmd *match_command(const char *command, const uint8_t avail
     return NULL;
 }
 
+/*
+ * Escape sequences arriving as input: CSI (ESC [ params final), SS3 (ESC O params final), or a
+ * bare ESC x. Line editors feed bytes through this only to consume whole sequences, so that keys
+ * they don't handle (Delete is ESC [ 3 ~, F1 is ESC O P) never leave stray bytes in the line.
+ */
+enum esc_state {
+    ESC_NONE,
+    ESC_START,
+    ESC_CSI,
+    ESC_SS3,
+};
+
+#define ESC_MORE  (-1) // byte consumed, sequence still open
+#define ESC_ABORT (-2) // byte is not part of a sequence, process it as ordinary input
+
+// Feed one byte to an open sequence. Returns its final byte once complete (0 for ESC x),
+// ESC_MORE or ESC_ABORT.
+static int esc_feed(enum esc_state *state, int c) {
+    if (c == 0x1b) {
+        // ESC always starts over
+        *state = ESC_START;
+        return ESC_MORE;
+    }
+
+    switch (*state) {
+        case ESC_START:
+            if (c == '[') {
+                *state = ESC_CSI;
+                return ESC_MORE;
+            }
+            if (c == 'O') {
+                *state = ESC_SS3;
+                return ESC_MORE;
+            }
+            if (c >= 0x20 && c < 0x7f) {
+                *state = ESC_NONE;
+                return 0;
+            }
+            break;
+        case ESC_CSI:
+            if (c >= 0x20 && c < 0x40) {
+                // parameter and intermediate bytes
+                return ESC_MORE;
+            }
+            if (c >= 0x40 && c < 0x7f) {
+                *state = ESC_NONE;
+                return c;
+            }
+            break;
+        case ESC_SS3:
+            if ((c >= '0' && c <= '9') || c == ';') {
+                // modifiers, as some terminals send them: ESC O 5 P
+                return ESC_MORE;
+            }
+            if (c >= 0x40 && c < 0x7f) {
+                *state = ESC_NONE;
+                return c;
+            }
+            break;
+        case ESC_NONE:
+            break;
+    }
+
+    *state = ESC_NONE;
+    return ESC_ABORT;
+}
+
 static int read_debug_line(const char **outbuffer, void *cookie) {
     int pos = 0;
-    int escape_level = 0;
+    enum esc_state esc = ESC_NONE;
     console_t *con = (console_t *)cookie;
 #if CONSOLE_ENABLE_HISTORY
     uint history_cursor = start_history_cursor(con);
@@ -280,90 +347,96 @@ static int read_debug_line(const char **outbuffer, void *cookie) {
 
 //      TRACEF("c = 0x%hhx\n", c);
 
-        if (escape_level == 0) {
-            switch (c) {
-                case '\r':
-                case '\n':
-                    if (con->echo)
-                        putchar('\n');
-                    goto done;
-
-                case 0x7f: // backspace or delete
-                case 0x8:
-                    if (pos > 0) {
-                        pos--;
-                        fputs("\b \b", stdout); // wipe out a character
-                    }
-                    break;
-
-                case 0x1b: // escape
-                    escape_level++;
-                    break;
-
-                default:
-                    if (pos < (LINE_LEN - 1)) {
-                        buffer[pos++] = c;
-                        if (con->echo)
-                            putchar(c);
-                    } else {
-                        fputs("\nerror: line too long\n", stdout);
-                        pos = 0;
-                        goto done;
-                    }
+        if (esc != ESC_NONE) {
+            const int final = esc_feed(&esc, c);
+            if (final == ESC_MORE) {
+                continue;
             }
-        } else if (escape_level == 1) {
-            // inside an escape, look for '['
-            if (c == '[') {
-                escape_level++;
-            } else {
-                // we didn't get it, abort
-                escape_level = 0;
-            }
-        } else { // escape_level > 1
-            switch (c) {
-                case 67: // right arrow
-                    if (pos < (LINE_LEN - 1)) {
-                        buffer[pos++] = ' ';
-                        if (con->echo)
-                            putchar(' ');
-                    } else {
-                        fputs("\nerror: line too long\n", stdout);
-                        pos = 0;
-                        goto done;
-                    }
-                    break;
-                case 68: // left arrow
-                    if (pos > 0) {
-                        pos--;
-                        if (con->echo) {
-                            fputs("\b \b", stdout); // wipe out a character
+            if (final != ESC_ABORT) {
+                // arrows arrive as CSI or SS3 (application cursor mode), with or without
+                // modifier parameters; every other sequence is dropped whole
+                switch (final) {
+                    case 'C': // right arrow
+                        if (pos < (LINE_LEN - 1)) {
+                            buffer[pos++] = ' ';
+                            if (con->echo) {
+                                putchar(' ');
+                            }
+                        } else {
+                            fputs("\nerror: line too long\n", stdout);
+                            pos = 0;
+                            goto done;
                         }
-                    }
-                    break;
+                        break;
+                    case 'D': // left arrow
+                        if (pos > 0) {
+                            pos--;
+                            if (con->echo) {
+                                fputs("\b \b", stdout); // wipe out a character
+                            }
+                        }
+                        break;
 #if CONSOLE_ENABLE_HISTORY
-                case 65: // up arrow -- previous history
-                case 66: // down arrow -- next history
-                    // wipe out the current line
-                    while (pos > 0) {
-                        pos--;
-                        if (con->echo) {
-                            fputs("\b \b", stdout); // wipe out a character
+                    case 'A': // up arrow -- previous history
+                    case 'B': // down arrow -- next history
+                        // wipe out the current line
+                        while (pos > 0) {
+                            pos--;
+                            if (con->echo) {
+                                fputs("\b \b", stdout); // wipe out a character
+                            }
                         }
-                    }
 
-                    if (c == 65)
-                        strlcpy(buffer, prev_history(con, &history_cursor), LINE_LEN);
-                    else
-                        strlcpy(buffer, next_history(con, &history_cursor), LINE_LEN);
-                    pos = strlen(buffer);
-                    if (con->echo)
-                        fputs(buffer, stdout);
-                    break;
+                        if (final == 'A') {
+                            strlcpy(buffer, prev_history(con, &history_cursor), LINE_LEN);
+                        } else {
+                            strlcpy(buffer, next_history(con, &history_cursor), LINE_LEN);
+                        }
+                        pos = strlen(buffer);
+                        if (con->echo) {
+                            fputs(buffer, stdout);
+                        }
+                        break;
 #endif
-                default:
-                    break;
+                    default:
+                        break;
+                }
+                continue;
             }
-            escape_level = 0;
+            // not part of a sequence: handle it as ordinary input below
+        }
+
+        switch (c) {
+            case '\r':
+            case '\n':
+                if (con->echo) {
+                    putchar('\n');
+                }
+                goto done;
+
+            case 0x7f: // backspace or delete
+            case 0x8:
+                if (pos > 0) {
+                    pos--;
+                    fputs("\b \b", stdout); // wipe out a character
+                }
+                break;
+
+            case 0x1b: // escape
+                esc = ESC_START;
+                break;
+
+            default:
+                if (pos < (LINE_LEN - 1)) {
+                    buffer[pos++] = c;
+                    if (con->echo) {
+                        putchar(c);
+                    }
+                } else {
+                    fputs("\nerror: line too long\n", stdout);
+                    pos = 0;
+                    goto done;
+                }
         }
 
         /* end of line. */
@@ -924,12 +997,19 @@ static int cmd_echo(int argc, const console_cmd_args *argv) {
     return NO_ERROR;
 }
 
+// Escape sequences are dropped and control bytes never echoed, since the screen the panic
+// shell writes to may interpret them.
 static void read_line_panic(char *buffer, const size_t len, FILE *panic_fd) {
     size_t pos = 0;
+    enum esc_state esc = ESC_NONE;
 
     for (;;) {
         int c;
         if ((c = getc(panic_fd)) < 0) {
+            continue;
+        }
+
+        if (esc != ESC_NONE && esc_feed(&esc, c) != ESC_ABORT) {
             continue;
         }
 
@@ -945,7 +1025,13 @@ static void read_line_panic(char *buffer, const size_t len, FILE *panic_fd) {
                     fputs("\b \b", panic_fd); // wipe out a character
                 }
                 break;
+            case 0x1b:
+                esc = ESC_START;
+                break;
             default:
+                if (c < 0x20) {
+                    break;
+                }
                 buffer[pos++] = c;
                 fputc(c, panic_fd);
         }

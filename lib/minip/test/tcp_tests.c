@@ -249,6 +249,77 @@ static bool remote_close(void) {
     END_TEST;
 }
 
+/* A peer that never reads fills the window and then the tx queue; a timed write gives up,
+ * and what it reported as queued is exactly what the peer gets once it does read. */
+static bool write_timeout(void) {
+    BEGIN_TEST;
+
+    tcp_socket_t *listener = NULL;
+    ASSERT_EQ(NO_ERROR, tcp_open_listen(&listener, TCP_TEST_PORT_BASE + 14), "");
+    tcp_socket_t *sock = NULL;
+    ASSERT_EQ(NO_ERROR, tcp_connect(&sock, IPV4(127, 0, 0, 1), TCP_TEST_PORT_BASE + 14), "");
+    tcp_socket_t *peer = NULL;
+    ASSERT_EQ(NO_ERROR, tcp_accept_timeout(listener, &peer, 5000), "");
+
+    uint8_t *buf = malloc(1024);
+    ASSERT_NONNULL(buf, "");
+    fill_pattern(buf, 1024, 7);
+
+    size_t queued = 0;
+    ssize_t ret = 0;
+    for (int i = 0; i < 1024; i++) {
+        ret = tcp_write_timeout(sock, buf, 1024, 50);
+        if (ret < 0) {
+            break;
+        }
+        queued += ret;
+    }
+    EXPECT_EQ(ERR_TIMED_OUT, ret, "a write to a stalled peer times out");
+    EXPECT_GT(queued, 0U, "");
+
+    const lk_time_t start = current_time();
+    EXPECT_EQ(ERR_TIMED_OUT, tcp_write_timeout(sock, buf, 1024, 0), "no wait at all");
+    EXPECT_LT(current_time() - start, 1000U, "");
+
+    size_t got = 0;
+    while (got < queued) {
+        ssize_t n = tcp_read(peer, buf, MIN(queued - got, (size_t)1024));
+        if (n <= 0) {
+            break;
+        }
+        got += n;
+    }
+    EXPECT_EQ(queued, got, "the peer reads all that was queued");
+    EXPECT_EQ(16, tcp_write_timeout(sock, buf, 16, 5000), "there is room again");
+
+    free(buf);
+    EXPECT_EQ(NO_ERROR, tcp_close(sock), "");
+    EXPECT_EQ(NO_ERROR, tcp_close(peer), "");
+    tcp_close(listener);
+
+    END_TEST;
+}
+
+/* A referenced socket outlives its close, for a thread that has yet to notice. The refused
+ * connection leaves it in CLOSED, where tcp_close() drops the stack's own reference at once. */
+static bool ref_across_close(void) {
+    BEGIN_TEST;
+
+    tcp_socket_t *sock = NULL;
+    EXPECT_LT(tcp_connect(&sock, IPV4(127, 0, 0, 1), TCP_TEST_PORT_BASE + 15), 0, "refused");
+    ASSERT_NONNULL(sock, "");
+
+    tcp_socket_ref(sock);
+    EXPECT_EQ(NO_ERROR, tcp_close(sock), "");
+
+    uint8_t b = 0;
+    EXPECT_EQ(ERR_CHANNEL_CLOSED, tcp_read(sock, &b, 1), "");
+    EXPECT_EQ(ERR_CHANNEL_CLOSED, tcp_write(sock, &b, 1), "");
+    tcp_socket_unref(sock);
+
+    END_TEST;
+}
+
 static bool accept_timeout(void) {
     BEGIN_TEST;
 
@@ -843,6 +914,8 @@ BEGIN_TEST_CASE(tcp_tests)
 RUN_TEST(loopback_echo_large)
 RUN_TEST(loopback_small_writes)
 RUN_TEST(remote_close)
+RUN_TEST(write_timeout)
+RUN_TEST(ref_across_close)
 RUN_TEST(accept_timeout)
 RUN_TEST(duplicate_listen)
 RUN_TEST(syn_retransmit)

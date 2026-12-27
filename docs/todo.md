@@ -131,6 +131,7 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 - virtio_pci_init counts the devices whose init failed, not the ones that worked
 - Virtio-block: "XXX not cache safe"; sg descriptor alloc failure only asserted
 - Virtio: parse SHM regions (needed for virtio-fs DAX someday)
+- m68k virtio-net never completes a transmit: with `do-qemum68k -n` DHCP fails and every tx descriptor stays pending ("out of virtio tx descriptors"), so m68k has no networking under QEMU
 - m68k mmu is 68040 only, rules.mk still selects 68030/68060 [PR #533]
 
 ## lib
@@ -141,6 +142,7 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 - lib/gfx follow-ups
     - unaligned mono1 copyrect goes a pixel at a time
     - mono1 putpixel is 3-18% slower than before under KVM (it now converts the colour)
+- fgetc()/getchar() return bytes from 0x80 up as negative numbers where char is signed, 0xff as EOF; the shell drops them
 - lib/bio
     - 64bit block numbers (bnum_t is 32-bit, 2TiB cap)
     - flush and discard hooks (virtio-block already defines the feature bits)
@@ -155,6 +157,18 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 - ROUNDUP/ROUNDDOWN truncate 64-bit values when PAGE_SIZE is 1U<<n (arm, mips, m68k)
     - reference: zircon's align.h, https://fuchsia.googlesource.com/fuchsia/+/refs/heads/main/zircon/system/ulib/zircon-internal/include/lib/zircon-internal/align.h
 - Add stdckdint.h
+- lib/term and app/irc follow-ups
+    - the shell's line editor on lib/term (cursor editing, no stray keys, room for tab completion); read_debug_line still keeps its own parser
+        - needs a renderer for a prompt on an unknown row (CR, prompt, visible part, erase, move right); asking the terminal for the row would stall 500ms on a pipe or lk.autorun
+    - lib/io: a read with a timeout, so a full-screen program (top, a pager) is one loop with no reader threads and can end without a key
+    - the terminal's size through the io handle (console, telnet NAWS, serial query); platform_console_size() is global and would answer for the wrong terminal over telnet
+    - a key to bytes encoder in lib/term, the inverse of term_keys_feed(), out of pc's kbd_decode.c; for amiga and USB HID keyboards too
+    - lib/gfxconsole on term_emu (it has a private one-sequence parser); needs a font call that draws the background as well
+    - decode CSI u and modifyOtherKeys (tmux, kitty); term_out calls for insert/delete line, reverse index and scroll by n, which term_emu already draws
+    - irc over telnet: a raw output path in app/telnetd [branch: console-output-serialization]
+    - irc: nick lists and tab completion, so quits and nick changes land in the right channels; multiple servers; /reconnect; timestamps
+    - app/irc with lib/term and their tests is ~64KB on the cortex-m projects that use virtual/minip.mk
+    - double width code points count as one column (lineedit, scrollback wrap)
 - INCBIN: users must list the files in MODULE_SRCDEPS by hand (fat test lists 2 of 4)
 - lib/libc/string: asm memcpy/memmove/memset for arm64, riscv and x86, general registers only (baseline: `string bench`)
     - generic C memcpy/memmove fall back to a byte loop when src and dst are mutually misaligned
@@ -185,6 +199,7 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 - riscv: no -mgeneral-regs-only equivalent; arm32 relies on the default soft abi
 - .cpp -> .cc? (94 .cpp files, .cc rules already exist)
 - clang CI never sets WERROR
+- Fail the link when the image outgrows its ROM: cortex-m images over the flash or ITCM size build fine and hang at boot
 - Linker tables: registration sections (apps, commands, lk_init, fs_impl) are orphans found via __start_/__stop_, placed by each linker's heuristics
     - put them in `.lk_table.<name>.<key>` input sections, start/end markers as zero length arrays in `.0`/`.9`, one `KEEP(*(SORT_BY_NAME(.lk_table.*)))` rule per arch script (or a shared INCLUDE)
     - new tables need no script edits; lk_init could sort by level at link time
@@ -223,7 +238,6 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 - ~~lib/gfx builds only the formats its display drivers name in GFX_FORMATS (every one with tests); one format skips the dispatch and is ~5KB instead of ~13KB on arm64~~
 - ~~lib/gfx in C++ behind its C API: per-format ops tables from templates, unit tests, `gfx bench`, copyrect/clip/line/blend fixes, ARGB blend onto any format, gfx_draw_mono_bitmap(); lib/font draws a glyph in one call and gfxconsole flushes once per print~~
 - ~~One atomics convention: C11 `_Atomic` in C, `std::atomic` in C++, `<stdatomic.h>` usable from both (docs/atomics.md); legacy arch/atomic.h API removed (its cmpxchg stub with it) [#277]; 68000/386 on lib/atomic_fallback~~
-    - the old stdatomic branch is superseded; delete it
 - ~~VGA 256 colour modes and a Tseng ET4000 driver for CPU=legacy (`vga` command, lib/gfx framebuffer, clock measurement); run on a real ET4000~~
 - ~~Legacy PC (386/486, CPU=legacy): 386 cpu fixes, x87 with IRQ13, pic/kbd/cmos/serial fixes, ISA probe report, IDE with CHS, ISA DMA, read only floppy; x86-legacy boot test; run on a real 386 (docs/legacy_pc.md)~~
 - ~~pc panic shell also on the screen and PS/2 keyboard~~
