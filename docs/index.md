@@ -22,7 +22,7 @@ documents in the tree.
 - [Intrusive Lists](list.md) - `lk/list.h` and its C++ wrapper in `lib/lktl`
 - [Atomics](atomics.md) - `_Atomic` in C, `std::atomic` in C++, headers shared between the two,
   memory orders, and cores without atomic instructions
-- [Random Numbers](random.md) - `rand()`, `arc4random()` and `getentropy()`, their C++
+- [Random Numbers](random.md) - `rand()`, `arc4random()` and `getentropy()`, their C++ and Rust
   equivalents, and where entropy comes from
 - [Filesystem Layer](fs.md) - the mount namespace, the vnode interface, and how to write a
   filesystem

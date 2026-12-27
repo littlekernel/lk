@@ -15,3 +15,6 @@ path = "../../rust/lk-sys"
 
 [dependencies.log]
 version = "0.4.27"
+
+[dependencies.rand_core]
+version = "0.10.1"

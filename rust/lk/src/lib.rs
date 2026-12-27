@@ -26,6 +26,7 @@ pub mod init;
 pub mod lkonce;
 pub mod log;
 pub mod macros;
+pub mod rand;
 
 // Enforce linking.
 pub fn must_link() {}

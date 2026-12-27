@@ -10,12 +10,12 @@ None of them allocate or block. An image that calls none of them has none of the
 
 ## Which one to use
 
-| For | C | C++ |
-| --- | --- | --- |
-| Tests, benchmarks, jitter, spreading load | `rand()` | `std::rand()`, an engine from `<random>` |
-| A sequence that repeats for a seed | `srand()` + `rand()`, `rand_r()` | an engine from `<random>` |
-| Values a network peer should not guess: sequence numbers, ports, ids, MAC addresses | `arc4random()`, `arc4random_buf()`, `arc4random_uniform()` | `std::random_device` |
-| Keys | `getentropy()`, and handle the failure | `getentropy()` |
+| For | C | C++ | Rust |
+| --- | --- | --- | --- |
+| Tests, benchmarks, jitter, spreading load | `rand()` | `std::rand()`, an engine from `<random>` | `Arc4Random`, or a crate |
+| A sequence that repeats for a seed | `srand()` + `rand()`, `rand_r()` | an engine from `<random>` | a crate |
+| Values a network peer should not guess: sequence numbers, ports, ids, MAC addresses | `arc4random()`, `arc4random_buf()`, `arc4random_uniform()` | `std::random_device` | `Arc4Random` |
+| Keys | `getentropy()`, and handle the failure | `getentropy()` | `SysRng`, and handle the failure |
 
 `arc4random_uniform(n)` rather than `arc4random() % n`, which favors small values.
 
@@ -46,6 +46,13 @@ has `std::rand()` and `std::srand()`. The comment at the top of the header lists
 - An `mt19937` is 2.5KB, too much for a kernel stack. `minstd_rand` is 4 bytes.
 - The parts that use floating point need it enabled in the file that calls them
   (`MODULE_FLOAT_SRCS`, or `MODULE_OPTIONS := float`).
+
+### Rust
+
+`lk::rand` has two generators for the [`rand_core`](https://docs.rs/rand_core) traits, which is what
+crates that need randomness take. `SysRng` implements `TryCryptoRng` and fails while the system is
+not seeded. `Arc4Random` implements `Rng`, which cannot fail, and is not marked as a `CryptoRng` for
+that reason.
 
 ## Entropy
 
