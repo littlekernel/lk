@@ -121,8 +121,8 @@ static status_t parse_args(void) {
                         }
 
                         if (ok && byte_len > 0) {
-                            dprintf(INFO, "rngseed: adding %zu bytes of entropy\n", byte_len);
-                            rand_add_entropy(seed_bytes, byte_len);
+                            dprintf(INFO, "rngseed: adding %zu byte seed\n", byte_len);
+                            rand_add_seed(seed_bytes, byte_len);
                         }
                     }
                 }

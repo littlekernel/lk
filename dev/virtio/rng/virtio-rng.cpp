@@ -149,24 +149,29 @@ ssize_t virtio_rng_read(void *buf, size_t len) {
 namespace {
 
 void seed_system_prng(uint level) {
-    unsigned int seed = 0;
-    ssize_t bytes_read;
+    // aligned to its size, so it doesn't cross a page
+    alignas(RAND_SEED_SIZE) uint8_t seed[RAND_SEED_SIZE];
 
     if (!rng.initialized) {
         return;
     }
 
-    bytes_read = virtio_rng_read(&seed, sizeof(seed));
-
-    if (bytes_read == sizeof(seed)) {
-        srand(seed);
-        dprintf(INFO, "virtio-rng: System PRNG seeded with hardware entropy\n");
-        if (LOCAL_TRACE) {
-            hexdump8(&seed, sizeof(seed));
+    // the device may return less than was asked for
+    size_t len = 0;
+    while (len < sizeof(seed)) {
+        const ssize_t bytes_read = virtio_rng_read(seed + len, sizeof(seed) - len);
+        if (bytes_read <= 0 || (size_t)bytes_read > sizeof(seed) - len) {
+            dprintf(INFO, "virtio-rng: Failed to seed system PRNG\n");
+            return;
         }
-    } else {
-        dprintf(INFO, "virtio-rng: Failed to seed system PRNG\n");
+        len += bytes_read;
     }
+
+    if (LOCAL_TRACE) {
+        hexdump8(seed, sizeof(seed));
+    }
+    rand_add_seed(seed, sizeof(seed));
+    dprintf(INFO, "virtio-rng: System PRNG seeded with hardware entropy\n");
 }
 
 LK_INIT_HOOK(virtio_rng_seed, seed_system_prng, LK_INIT_LEVEL_TARGET + 1);

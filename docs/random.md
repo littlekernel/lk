@@ -58,6 +58,11 @@ only to use the right function for it. Both work as soon as `platform_early_init
 | x86 `RDSEED`, `RDRAND` | `arch_random_seed()` | yes |
 | arm64 `RNDRRS` (FEAT_RNG) | `arch_random_seed()` | yes |
 | riscv `seed` csr (Zkr) | `arch_random_seed()` | yes |
+| Device tree `/chosen/rng-seed` | `fdtwalk_setup_rng_seed()`: QEMU virt on arm and riscv, U-Boot on some boards | yes |
+| m68k bootinfo, MIPS `rngseed` environment variable | QEMU platforms | yes |
+| virtio-rng | `dev/virtio/rng` | yes |
+| stm32f7 random number generator | `platform/stm32f7xx`, with `STM32_SEED_RAND_FROM_HWRNG=1` defined | yes |
+| stm32f7 unique id, zynq SPI flash OTP | platform code | no |
 | Time and cycle counter | every 32 bytes of output | no |
 
 The cpu instructions need no setup. They are found when the generator is first used, and one word

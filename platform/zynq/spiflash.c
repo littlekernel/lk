@@ -269,7 +269,8 @@ status_t spiflash_detect(void) {
 
     free(buf);
 
-    /* read the 16 byte random number out of the OTP area and add to the rand entropy pool */
+    /* read the 16 byte random number out of the OTP area and add to the rand entropy pool. It is
+     * the same on every boot, so it is not a seed. */
     uint32_t r[4];
     memset(r, 0, sizeof(r));
     spiflash_read_otp(r, 0, 16);

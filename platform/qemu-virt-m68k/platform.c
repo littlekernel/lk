@@ -15,6 +15,7 @@
 #include <platform/interrupts.h>
 #include <platform/timer.h>
 #include <platform/virt.h>
+#include <rand.h>
 #include <sys/types.h>
 #include <string.h>
 #if WITH_LIB_CMDLINE
@@ -82,6 +83,15 @@ void platform_early_init(void) {
         if (err != NO_ERROR && err != ERR_ALREADY_STARTED) {
             dprintf(INFO, "VIRT: failed to initialize cmdline: %d\n", err);
         }
+    }
+
+    // seed the random number generator with what qemu left for it
+    uint16_t seed_size;
+    const struct bootinfo_item_rng_seed *seed =
+        (const struct bootinfo_item_rng_seed *)bootinfo_find_record(BOOTINFO_TAG_RNG_SEED, &seed_size);
+    if (seed && seed_size > sizeof(*seed) && seed->len <= seed_size - sizeof(*seed)) {
+        dprintf(INFO, "VIRT: %hu byte random number seed\n", seed->len);
+        rand_add_seed(seed->data, seed->len);
     }
 
     // look for tag 0x5, which describes the memory layout of the system

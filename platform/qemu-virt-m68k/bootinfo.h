@@ -57,6 +57,12 @@ struct bootinfo_item_memchunk {
     uint32_t size;
 };
 
+// for BOOTINFO_TAG_RNG_SEED. The record is padded, len is how much of it is seed.
+struct bootinfo_item_rng_seed {
+    uint16_t len;
+    uint8_t data[];
+};
+
 // for VIRT_*_BASE tags
 struct bootinfo_item_device {
     uint32_t base;

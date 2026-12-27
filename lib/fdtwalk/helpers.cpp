@@ -556,6 +556,30 @@ status_t fdtwalk_setup_pci(const void *fdt) {
 }
 #endif
 
+status_t fdtwalk_setup_rng_seed(const void *fdt) {
+    if (fdt_check_header(fdt) != 0) {
+        LTRACEF("invalid FDT header\n");
+        return ERR_NOT_FOUND;
+    }
+
+    const int chosen_offset = fdt_path_offset(fdt, "/chosen");
+    if (chosen_offset < 0) {
+        LTRACEF("no /chosen node in FDT\n");
+        return ERR_NOT_FOUND;
+    }
+
+    int len = 0;
+    const void *seed = fdt_getprop(fdt, chosen_offset, "rng-seed", &len);
+    if (!seed || len <= 0) {
+        LTRACEF("no rng-seed in /chosen node\n");
+        return ERR_NOT_FOUND;
+    }
+
+    dprintf(INFO, "FDT: %d byte random number seed\n", len);
+    rand_add_seed(seed, len);
+    return NO_ERROR;
+}
+
 #if WITH_LIB_CMDLINE
 // Helper to initialize cmdline library from device tree /chosen node
 status_t fdtwalk_setup_cmdline(const void *fdt) {
