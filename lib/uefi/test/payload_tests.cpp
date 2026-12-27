@@ -113,8 +113,8 @@ bool run_payload() {
   BEGIN_TEST;
 
   bdev_t image{};
-  bio_initialize_bdev(&image, "uefi-payload", 1, uefi_payload_size, 0, nullptr,
-                      BIO_FLAGS_NONE);
+  bio_initialize_bdev(&image, kFixtureImageName, 1, uefi_payload_size, 0,
+                      nullptr, BIO_FLAGS_NONE);
   ASSERT_NONNULL(image.name, "device name allocation");
   image.read = read_image;
   bio_register_device(&image);

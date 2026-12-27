@@ -48,5 +48,5 @@ void setup_configuration_table(EfiSystemTable *system_table, EfiConfigurationTab
   auto& debug_image_info_table =
       configuration_table[system_table->number_of_table_entries++];
   debug_image_info_table.vendor_guid = EFI_DEBUG_IMAGE_INFO_TABLE_GUID;
-  debug_image_info_table.vendor_table = &efi_m_debug_info_table_header;
+  debug_image_info_table.vendor_table = debug_image_info_table_header();
 }

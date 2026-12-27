@@ -15,18 +15,17 @@
  *
  */
 
-#ifndef __DEBUG_SUPPORT_
-#define __DEBUG_SUPPORT_
+#pragma once
 
-#include <lib/bio.h>
+#include <stdint.h>
 #include <uefi/protocols/loaded_image_protocol.h>
 #include <uefi/system_table.h>
 #include <uefi/types.h>
 
-static constexpr size_t EFI_DEBUG_IMAGE_INFO_UPDATE_IN_PROGRESS = 0x01;
-static constexpr size_t EFI_DEBUG_IMAGE_INFO_TABLE_MODIFIED = 0x02;
+inline constexpr uint32_t EFI_DEBUG_IMAGE_INFO_UPDATE_IN_PROGRESS = 0x01;
+inline constexpr uint32_t EFI_DEBUG_IMAGE_INFO_TABLE_MODIFIED = 0x02;
 
-static constexpr size_t EFI_DEBUG_IMAGE_INFO_TYPE_NORMAL = 0x01;
+inline constexpr uint32_t EFI_DEBUG_IMAGE_INFO_TYPE_NORMAL = 0x01;
 
 struct EfiSystemTablePointer {
   uint64_t signature;
@@ -42,28 +41,22 @@ struct EfiDebugImageInfoNormal {
 
 union EfiDebugImageInfo {
   uint32_t *image_info_type;
-  struct EfiDebugImageInfoNormal *normal_image;
+  EfiDebugImageInfoNormal *normal_image;
 };
 
 struct EfiDebugImageInfoTableHeader {
   volatile uint32_t update_status;
   uint32_t table_size;
-  union EfiDebugImageInfo *efi_debug_image_info_table;
+  EfiDebugImageInfo *efi_debug_image_info_table;
 };
 
-EfiStatus efi_initialize_system_table_pointer(struct EfiSystemTable *system_table);
+EfiStatus efi_initialize_system_table_pointer(EfiSystemTable *system_table);
 void efi_uninitialize_system_table_pointer();
-EfiStatus efi_core_new_debug_image_info_entry(uint32_t image_info_type,
-                                              EfiLoadedImageProtocol *loaded_image,
-                                              EfiHandle image_handle);
-void efi_core_remove_debug_image_info_entry(EfiHandle image_handle);
-/* Lists the image in the debug image info table. The entry points at
- * loaded_image, which has to stay until teardown_debug_support(). */
-EfiStatus setup_debug_support(EfiLoadedImageProtocol *loaded_image,
-			      EfiHandle image_handle);
 
+// Lists the image in the debug image info table. The entry points at
+// loaded_image, which has to stay until teardown_debug_support().
+EfiStatus setup_debug_support(EfiLoadedImageProtocol *loaded_image,
+                              EfiHandle image_handle);
 void teardown_debug_support(EfiHandle image_handle);
 
-extern struct EfiDebugImageInfoTableHeader efi_m_debug_info_table_header;
-
-#endif
+EfiDebugImageInfoTableHeader *debug_image_info_table_header();
