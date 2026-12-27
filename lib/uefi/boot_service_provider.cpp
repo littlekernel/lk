@@ -32,6 +32,7 @@
 #include <uefi/boot_service.h>
 #include <uefi/guids.h>
 #include <uefi/protocols/device_path_protocol.h>
+#include <uefi/protocols/load_file2_protocol.h>
 #include <uefi/protocols/loaded_image_protocol.h>
 #include <uefi/types.h>
 

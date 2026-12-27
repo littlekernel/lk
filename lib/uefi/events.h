@@ -25,15 +25,15 @@
 #include <uefi/types.h>
 
 struct EfiEventImpl final {
-  EfiEventType type;
-  event_t ev;
-  timer_t timer;
+  EfiEventType type = 0;
+  event_t ev = {};
+  timer_t timer = {};
   EfiEventNotify notify_fn = nullptr;
   void *notify_ctx = nullptr;
-  std::atomic<bool> notify_pending = false;
+  std::atomic<bool> notify_pending{false};
   thread_t *creator_thread = nullptr;
   bool ready() const { return event_is_signaled(&ev); }
-  struct list_node node;
+  struct list_node node = LIST_INITIAL_CLEARED_VALUE;
 };
 
 EfiStatus wait_for_event(size_t num_events, EfiEvent *event, size_t *index);

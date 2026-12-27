@@ -32,13 +32,6 @@ void release_boot_buffers();
 EfiStatus allocate_pages(EfiAllocatorType type, EfiMemoryType memory_type,
                          size_t pages, EfiPhysicalAddr *memory);
 
-// Declaration moved to uefi_platform.h to keep all weak functions declared in
-// one place.
-// void *uefi_malloc(size_t size);
-// EfiStatus allocate_pool(EfiMemoryType pool_type, size_t size, void **buf);
-// EfiStatus free_pool(void *mem);
-// EfiStatus free_pages(void *memory, size_t pages);
-
 EfiStatus get_physical_memory_map(size_t *memory_map_size,
                                   EfiMemoryDescriptor *memory_map,
                                   size_t *map_key, size_t *desc_size,

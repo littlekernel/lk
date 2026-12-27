@@ -36,12 +36,6 @@ static constexpr auto EFI_TCG2_PROTOCOL_GUID =
             0x42be,
             {0x93, 0x0b, 0xe4, 0xd7, 0x6d, 0xb2, 0x72, 0x0f}};
 
-static constexpr auto EFI_LOAD_FILE2_PROTOCOL_GUID =
-    EfiGuid{0x4006c0c1,
-            0xfcb3,
-            0x403e,
-            {0x99, 0x6d, 0x4a, 0x6c, 0x87, 0x24, 0xe0, 0x6d}};
-
 // Configuration tables
 
 static constexpr auto LINUX_EFI_RANDOM_SEED_TABLE_GUID =
