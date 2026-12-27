@@ -119,11 +119,12 @@ bool preferred_mapping_failure_falls_back() {
   struct list_node probe;
   list_initialize(&probe);
   DEFER { pmm_free(&probe); };
-  paddr_t probe_pa = 0;
-  ASSERT_EQ(4u, pmm_alloc_contiguous(4, PAGE_SIZE_SHIFT, &probe_pa, &probe),
-            "find preferred physical range");
-  const paddr_t preferred = IS_ALIGNED(probe_pa, 2 * 1024 * 1024)
-                                ? probe_pa + PAGE_SIZE : probe_pa;
+  // Use a 2 MiB-aligned preferred range (matching alloc_uefi_image()'s fallback
+  // alignment) so freeing preferred before retrying would deterministically
+  // hand back the same colliding range.
+  paddr_t preferred = 0;
+  ASSERT_EQ(2u, pmm_alloc_contiguous(2, 21, &preferred, &probe),
+            "find 2 MiB-aligned preferred physical range");
 
   const vaddr_t collision = preferred + PAGE_SIZE;
   vmm_aspace_lock(aspace);
@@ -136,7 +137,7 @@ bool preferred_mapping_failure_falls_back() {
     arch_mmu_unmap(&aspace->arch_aspace, collision, 1);
     vmm_aspace_unlock(aspace);
   };
-  ASSERT_EQ(4u, pmm_free(&probe), "release preferred range after page-table allocation");
+  ASSERT_EQ(2u, pmm_free(&probe), "release preferred range after page-table allocation");
   struct list_node check;
   list_initialize(&check);
   DEFER { pmm_free(&check); };
