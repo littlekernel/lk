@@ -2,6 +2,7 @@ LOCAL_DIR := $(GET_LOCAL_DIR)
 
 MODULE := $(LOCAL_DIR)
 
+MODULE_SRCS += $(LOCAL_DIR)/errno_tests.c
 MODULE_SRCS += $(LOCAL_DIR)/printf_tests.cpp
 MODULE_SRCS += $(LOCAL_DIR)/stdatomic_cxx_tests.cpp
 MODULE_SRCS += $(LOCAL_DIR)/stdatomic_tests.c
