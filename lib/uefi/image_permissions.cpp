@@ -56,22 +56,32 @@ void *alloc_uefi_image(size_t size, paddr_t preferred) {
     return nullptr;
   }
   const uint count = size / PAGE_SIZE;
+
+  // Keep the preferred-base attempt local to image loading; do not use the
+  // legacy fixed-address alloc_page() path. Mapping failure also falls back.
+  struct list_node failed_preferred;
+  list_initialize(&failed_preferred);
+  DEFER { pmm_free(&failed_preferred); };
+  if (preferred && IS_PAGE_ALIGNED(preferred)) {
+    if (pmm_alloc_range(preferred, count, &failed_preferred) != count) {
+      pmm_free(&failed_preferred);
+    } else if (map_image(aspace, preferred, count, size)) {
+      while (list_remove_head(&failed_preferred)) {}
+      return reinterpret_cast<void *>(preferred);
+    }
+    // map_image() failed on physically free pages: keep them pinned across the
+    // fallback allocation so pmm_alloc_contiguous() cannot hand back a
+    // colliding address from the same range.
+  }
+
   struct list_node pages;
   list_initialize(&pages);
   DEFER { pmm_free(&pages); };
-  // Keep the preferred-base attempt local to image loading; do not use the
-  // legacy fixed-address alloc_page() path. Mapping failure also falls back.
-  if (preferred && IS_PAGE_ALIGNED(preferred)) {
-    if (pmm_alloc_range(preferred, count, &pages) == count &&
-        map_image(aspace, preferred, count, size)) {
-      while (list_remove_head(&pages)) {}
-      return reinterpret_cast<void *>(preferred);
-    }
-    pmm_free(&pages);
-  }
   paddr_t pa = 0;
-  if (pmm_alloc_contiguous(count, 21, &pa, &pages) != count ||
-      !map_image(aspace, pa, count, size)) {
+  if (pmm_alloc_contiguous(count, 21, &pa, &pages) != count) {
+    return nullptr;
+  }
+  if (!map_image(aspace, pa, count, size)) {
     return nullptr;
   }
   // free_uefi_image() takes ownership on success; no PMM node may retain this
