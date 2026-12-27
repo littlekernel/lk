@@ -118,19 +118,22 @@ EfiStatus locate_handle(EfiLocateHandleSearchType search_type,
   if (buf_size == nullptr) {
     return EFI_STATUS_INVALID_PARAMETER;
   }
-
-  const UefiProtocolOps &ops = uefi_protocol_row(protocol).ops;
-  if (ops.list_handles != nullptr) {
-    if (search_type == EFI_LOCATE_HANDLE_SEARCH_TYPE_BY_PROTOCOL) {
-      size_t num_handles = *buf_size / sizeof(EfiHandle);
-      const EfiStatus status = ops.list_handles(&num_handles, buf);
-      *buf_size = num_handles * sizeof(EfiHandle);
-      return status;
-    }
+  if (search_type != EFI_LOCATE_HANDLE_SEARCH_TYPE_BY_PROTOCOL) {
     char name_buf[64];
     printf("%s(0x%x, %s, search_key=%p)\n", __FUNCTION__, search_type,
            fmt_guid(protocol, name_buf, sizeof(name_buf)), search_key);
     return EFI_STATUS_UNSUPPORTED;
+  }
+  if (protocol == nullptr) {
+    return EFI_STATUS_INVALID_PARAMETER;
+  }
+
+  const UefiProtocolOps &ops = uefi_protocol_row(protocol).ops;
+  if (ops.list_handles != nullptr) {
+    size_t num_handles = *buf_size / sizeof(EfiHandle);
+    const EfiStatus status = ops.list_handles(&num_handles, buf);
+    *buf_size = num_handles * sizeof(EfiHandle);
+    return status;
   }
 
   const EfiHandle singleton_handle = singleton_protocol_handle(protocol);
@@ -282,8 +285,12 @@ EfiStatus open_protocol(EfiHandle handle, const EfiGuid *protocol, const void **
     intf = &unused_intf;
   }
 
-  const UefiProtocolOps &ops = uefi_protocol_row(protocol).ops;
+  const UefiProtocolRow &row = uefi_protocol_row(protocol);
+  const UefiProtocolOps &ops = row.ops;
   if (ops.get_instance != nullptr) {
+    if (handle != &row) {
+      return EFI_STATUS_UNSUPPORTED;
+    }
     return ops.get_instance(intf);
   }
   if (ops.open != nullptr) {
@@ -299,11 +306,25 @@ EfiStatus close_protocol(EfiHandle handle, const EfiGuid *protocol,
           fmt_guid(protocol, name_buf, sizeof(name_buf)), handle, agent_handle,
           controller_handle);
 
-  const UefiProtocolOps &ops = uefi_protocol_row(protocol).ops;
-  if (ops.close == nullptr) {
-    return EFI_STATUS_UNSUPPORTED;
+  if (handle == nullptr || protocol == nullptr) {
+    return EFI_STATUS_INVALID_PARAMETER;
   }
-  return ops.close(handle);
+
+  const UefiProtocolRow &row = uefi_protocol_row(protocol);
+  const UefiProtocolOps &ops = row.ops;
+  if (ops.get_instance != nullptr) {
+    if (handle != &row) {
+      return EFI_STATUS_NOT_FOUND;
+    }
+    return ops.close != nullptr ? ops.close(handle) : EFI_STATUS_SUCCESS;
+  }
+  if (ops.close != nullptr) {
+    return ops.close(handle);
+  }
+  if (ops.open != nullptr) {
+    return EFI_STATUS_SUCCESS;
+  }
+  return EFI_STATUS_UNSUPPORTED;
 }
 
 EfiStatus locate_handle_buffer(EfiLocateHandleSearchType search_type,
@@ -434,8 +455,7 @@ void destroy_loaded_image(LoadedImage *image) {
   free_pool(image);
 }
 
-UEFI_DEFAULT_PROTOCOL(EFI_LOADED_IMAGE_PROTOCOL_GUID, .open = open_loaded_image,
-                      .close = uefi_close_nothing);
+UEFI_DEFAULT_PROTOCOL(EFI_LOADED_IMAGE_PROTOCOL_GUID, .open = open_loaded_image);
 // No device paths are handed out, but an application may close one.
 UEFI_DEFAULT_PROTOCOL(EFI_DEVICE_PATH_PROTOCOL_GUID,
                       .close = uefi_close_nothing);

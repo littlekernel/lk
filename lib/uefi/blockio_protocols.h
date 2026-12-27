@@ -5,6 +5,7 @@
 #include <uefi/types.h>
 
 EfiStatus open_block_device(EfiHandle handle, const void **intf);
+EfiStatus close_block_device(EfiHandle handle);
 
 EfiStatus list_block_devices(size_t *num_handles, EfiHandle *buf);
 

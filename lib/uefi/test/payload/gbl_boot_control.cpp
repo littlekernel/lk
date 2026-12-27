@@ -41,10 +41,9 @@ void test_gbl_boot_control() {
     return;
   }
   DEFER {
-    KNOWN_GAP_EQ(EFI_STATUS_SUCCESS,
-                 bs()->close_protocol(handle,
-                                      &GBL_EFI_BOOT_CONTROL_PROTOCOL_GUID,
-                                      g_image, nullptr));
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              bs()->close_protocol(handle, &GBL_EFI_BOOT_CONTROL_PROTOCOL_GUID,
+                                   g_image, nullptr));
   };
 
   // GBL requires major revision 1 (backwards-compatible minor bumps allowed).
@@ -125,9 +124,9 @@ void test_gbl_avb() {
       try_open_protocol<GblEfiAvbProtocol>(GBL_EFI_AVB_PROTOCOL_GUID, &handle);
   if (avb != nullptr) {
     DEFER {
-      KNOWN_GAP_EQ(EFI_STATUS_SUCCESS,
-                   bs()->close_protocol(handle, &GBL_EFI_AVB_PROTOCOL_GUID,
-                                        g_image, nullptr));
+      ASSERT_EQ(EFI_STATUS_SUCCESS,
+                bs()->close_protocol(handle, &GBL_EFI_AVB_PROTOCOL_GUID,
+                                     g_image, nullptr));
     };
     ASSERT_EQ(1, GBL_PROTOCOL_MAJOR_REV(avb->revision));
     // Every entry must be populated; unimplemented methods return
@@ -206,8 +205,8 @@ void test_gbl_avb() {
     auto *revision = try_open_protocol<uint64_t>(*guid, &opt_handle);
     if (revision != nullptr) {
       DEFER {
-        KNOWN_GAP_EQ(EFI_STATUS_SUCCESS,
-                     bs()->close_protocol(opt_handle, guid, g_image, nullptr));
+        ASSERT_EQ(EFI_STATUS_SUCCESS,
+                  bs()->close_protocol(opt_handle, guid, g_image, nullptr));
       };
       ASSERT_EQ(1, GBL_PROTOCOL_MAJOR_REV(*revision));
     }

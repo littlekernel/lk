@@ -159,13 +159,29 @@ void test_block_io() {
   // Block I/O 2 starts a read and signals the token's event when it is done.
   {
     const EfiGuid *guid2 = &EFI_BLOCK_IO2_PROTOCOL_GUID;
+    size_t bio2_count = 0;
+    EfiHandle *bio2_handles = nullptr;
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              bs()->locate_handle_buffer(
+                  EFI_LOCATE_HANDLE_SEARCH_TYPE_BY_PROTOCOL, guid2, nullptr,
+                  &bio2_count, &bio2_handles));
+    DEFER { ASSERT_EQ(EFI_STATUS_SUCCESS, bs()->free_pool(bio2_handles)); };
+    bool found_bio2 = false;
+    for (size_t i = 0; i < bio2_count; i++) {
+      if (bio2_handles[i] == disk) {
+        found_bio2 = true;
+        break;
+      }
+    }
+    ASSERT_TRUE(found_bio2);
+
     const void *interface = nullptr;
     ASSERT_EQ(EFI_STATUS_SUCCESS,
               bs()->open_protocol(disk, guid2, &interface, g_image, nullptr,
                                   kByHandle));
     DEFER {
-      KNOWN_GAP_EQ(EFI_STATUS_SUCCESS,
-                   bs()->close_protocol(disk, guid2, g_image, nullptr));
+      ASSERT_EQ(EFI_STATUS_SUCCESS,
+                bs()->close_protocol(disk, guid2, g_image, nullptr));
     };
     auto *io2 =
         static_cast<EfiBlockIo2Protocol *>(const_cast<void *>(interface));
@@ -311,8 +327,8 @@ void test_block_io() {
   }
   ASSERT_EQ(EFI_STATUS_SUCCESS, erase_open);
   DEFER {
-    KNOWN_GAP_EQ(EFI_STATUS_SUCCESS,
-                 bs()->close_protocol(disk, erase_guid, g_image, nullptr));
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              bs()->close_protocol(disk, erase_guid, g_image, nullptr));
   };
   auto *erase =
       static_cast<EfiEraseBlockProtocol *>(const_cast<void *>(interface));

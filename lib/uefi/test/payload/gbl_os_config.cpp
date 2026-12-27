@@ -95,7 +95,7 @@ void test_gbl_os_configuration() {
     return;
   }
   DEFER {
-    KNOWN_GAP_EQ(
+    ASSERT_EQ(
         EFI_STATUS_SUCCESS,
         bs()->close_protocol(handle, &GBL_EFI_OS_CONFIGURATION_PROTOCOL_GUID,
                              g_image, nullptr));
@@ -184,9 +184,9 @@ void test_rng() {
     return;
   }
   DEFER {
-    KNOWN_GAP_EQ(EFI_STATUS_SUCCESS,
-                 bs()->close_protocol(handle, &EFI_RNG_PROTOCOL_GUID, g_image,
-                                      nullptr));
+    ASSERT_EQ(EFI_STATUS_SUCCESS,
+              bs()->close_protocol(handle, &EFI_RNG_PROTOCOL_GUID, g_image,
+                                   nullptr));
   };
   // GBL does not call GetInfo(); allow platforms to omit it or return
   // UNSUPPORTED, and validate the UEFI spec contract when implemented.
