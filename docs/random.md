@@ -10,14 +10,16 @@ None of them allocate or block. An image that calls none of them has none of the
 
 ## Which one to use
 
-| For | C |
-| --- | --- |
-| Tests, benchmarks, jitter, spreading load | `rand()` |
-| A sequence that repeats for a seed | `srand()` + `rand()`, `rand_r()` |
-| Values a network peer should not guess: sequence numbers, ports, ids, MAC addresses | `arc4random()`, `arc4random_buf()`, `arc4random_uniform()` |
-| Keys | `getentropy()`, and handle the failure |
+| For | C | C++ |
+| --- | --- | --- |
+| Tests, benchmarks, jitter, spreading load | `rand()` | `std::rand()`, an engine from `<random>` |
+| A sequence that repeats for a seed | `srand()` + `rand()`, `rand_r()` | an engine from `<random>` |
+| Values a network peer should not guess: sequence numbers, ports, ids, MAC addresses | `arc4random()`, `arc4random_buf()`, `arc4random_uniform()` | `std::random_device` |
+| Keys | `getentropy()`, and handle the failure | `getentropy()` |
 
 `arc4random_uniform(n)` rather than `arc4random() % n`, which favors small values.
+
+### C
 
 `<stdlib.h>` declares, through `<rand.h>`:
 
@@ -31,14 +33,25 @@ None of them allocate or block. An image that calls none of them has none of the
 `rand()` differs from the C standard in one way: until something calls `srand()` it does not act as
 if `srand(1)` had been called, but takes a seed from the cryptographic generator. After `srand()`
 the sequence depends on the seed and nothing else. The state is global, so a caller that needs its
-own repeatable sequence is better off with `rand_r()`. Don't call `srand()` with a timestamp to
-randomize things; that makes the sequence easier to guess.
+own repeatable sequence is better off with `rand_r()` or an engine from `<random>`. Don't call
+`srand()` with a timestamp to randomize things; that makes the sequence easier to guess.
+
+### C++
+
+`<random>` in `lib/libcpp` is a subset of the standard's: `random_device`, the `minstd_rand` and
+`mt19937` engines, `uniform_int_distribution`, `uniform_real_distribution`,
+`bernoulli_distribution` and `generate_canonical()`. `<algorithm>` has `shuffle()` and `<cstdlib>`
+has `std::rand()` and `std::srand()`. The comment at the top of the header lists what is left out.
+
+- An `mt19937` is 2.5KB, too much for a kernel stack. `minstd_rand` is 4 bytes.
+- The parts that use floating point need it enabled in the file that calls them
+  (`MODULE_FLOAT_SRCS`, or `MODULE_OPTIONS := float`).
 
 ## Entropy
 
 The cryptographic generator is no better than what it was seeded with, so it keeps track of whether
-it ever had a good seed. `rand_is_seeded()` returns that, and `getentropy()` fails with `ENOSYS`
-without one. `arc4random()` does not look at it.
+it ever had a good seed. `rand_is_seeded()` returns that, `getentropy()` fails with `ENOSYS` without
+one, and `std::random_device::entropy()` is 0. `arc4random()` does not look at it.
 
 A platform or driver with entropy to offer calls one of two functions. Which one depends on the
 source, not on how much of it there is:

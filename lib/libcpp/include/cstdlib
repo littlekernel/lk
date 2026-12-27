@@ -29,6 +29,10 @@ using ::strtoul;
 using ::bsearch;
 using ::qsort;
 
+// RAND_MAX comes along as a macro
+using ::rand;
+using ::srand;
+
 using ::getenv;
 
 } // namespace std
