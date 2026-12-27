@@ -375,7 +375,7 @@ resets. Values an attacker should not guess come from `arc4random()`, `arc4rando
 `arc4random_uniform()`, and keys from `getentropy()` (`<unistd.h>`), which fails when the system has
 no entropy. A driver with a hardware random number generator passes at least 32 bytes in one call to
 `rand_add_seed()`; anything guessable, such as a serial number, goes to `rand_add_entropy()`. C++ has
-a subset of `<random>`. See `docs/random.md`.
+a subset of `<random>`, Rust has `lk::rand`. See `docs/random.md`.
 
 #### Registering Console Commands
 

@@ -152,6 +152,11 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
     - extended / logical partitions (EBR walk)
     - scan at probe (only `bio partscan` calls partition_publish today)
     - expose GPT name/type guid; 4K sector devices untested
+- Random numbers (docs/random.md)
+    - lib/uefi: LINUX_EFI_RANDOM_SEED table is 512 zero bytes, which Linux takes for a real seed; EFI_RNG_PROTOCOL is unsupported by default. Both could use getentropy()
+    - TRNG drivers: rp23xx, stm32f4; stm32f7 has one that nothing turns on (STM32_SEED_RAND_FROM_HWRNG), untested
+    - arm SMCCC TRNG firmware call (DEN0098), for arm cores without FEAT_RNG
+    - interrupt timing as an entropy source for boards with none
 - Binary search tree from trusty [#297]
 - bits.h: 1UL masks break for bit >= 32 on 32-bit; clz/ctz/ffs macro names collide
 - ROUNDUP/ROUNDDOWN truncate 64-bit values when PAGE_SIZE is 1U<<n (arm, mips, m68k)
@@ -235,6 +240,7 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 
 ## Recently landed
 
+- ~~rand() replaced: xoshiro128++ seeded from a ChaCha20 generator (arc4random, getentropy), entropy from RDSEED/RDRAND, FEAT_RNG, Zkr, device tree, virtio-rng; C++ `<random>` subset, rust lk::rand (docs/random.md)~~
 - ~~lib/gfx builds only the formats its display drivers name in GFX_FORMATS (every one with tests); one format skips the dispatch and is ~5KB instead of ~13KB on arm64~~
 - ~~lib/gfx in C++ behind its C API: per-format ops tables from templates, unit tests, `gfx bench`, copyrect/clip/line/blend fixes, ARGB blend onto any format, gfx_draw_mono_bitmap(); lib/font draws a glyph in one call and gfxconsole flushes once per print~~
 - ~~One atomics convention: C11 `_Atomic` in C, `std::atomic` in C++, `<stdatomic.h>` usable from both (docs/atomics.md); legacy arch/atomic.h API removed (its cmpxchg stub with it) [#277]; 68000/386 on lib/atomic_fallback~~

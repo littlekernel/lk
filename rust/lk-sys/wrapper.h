@@ -21,6 +21,8 @@
 
 #include <stdio.h>
 #include <malloc.h>
+#include <rand.h>
+#include <unistd.h>
 
 #include <lk/init.h>
 #include <lk/debug.h>

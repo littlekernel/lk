@@ -18,6 +18,11 @@ It needs `cargo`/`rustup`. The nightly is pinned by `lib/rust_support/rust-toolc
 and `core`/`alloc` are built from source (`build-std`), so no rustup target install is
 needed.
 
+## Random numbers
+
+`lk::rand` offers the kernel's random number generator through the `rand_core` traits. See
+[random.md](random.md).
+
 ## Target specs
 
 Each architecture supplies a custom target spec, `arch/<arch>/*-llvm.json`, and sets
