@@ -45,6 +45,31 @@ bool canonical_limits() {
     END_TEST;
 }
 
+// The largest value a few times, and then the smallest
+struct Falling {
+    using result_type = uint32_t;
+    static constexpr uint32_t min() { return 0; }
+    static constexpr uint32_t max() { return UINT32_MAX; }
+    uint32_t operator()() { return calls++ < 6 ? UINT32_MAX : 0; }
+    uint calls = 0;
+};
+
+bool uniform_real_limits() {
+    BEGIN_TEST;
+
+    // The largest number below 1 plus 1 rounds to 2, which is outside of [1, 2).
+    Falling gen;
+    EXPECT_TRUE(std::uniform_real_distribution<double>(1.0, 2.0)(gen) == 1.0, "double");
+    EXPECT_EQ(8U, gen.calls, "tries for a double");
+    gen.calls = 0;
+    EXPECT_TRUE(std::uniform_real_distribution<float>(1.0f, 2.0f)(gen) == 1.0f, "float");
+
+    // nothing else to return
+    EXPECT_TRUE(std::uniform_real_distribution<double>(3.0, 3.0)(gen) == 3.0, "a == b");
+
+    END_TEST;
+}
+
 bool uniform_real_values() {
     BEGIN_TEST;
 
@@ -89,6 +114,7 @@ bool device_entropy() {
 
 BEGIN_TEST_CASE(libcpp_random_float_tests)
 RUN_TEST(canonical_limits)
+RUN_TEST(uniform_real_limits)
 RUN_TEST(uniform_real_values)
 RUN_TEST(bernoulli_values)
 RUN_TEST(device_entropy)

@@ -150,9 +150,12 @@ class mersenne_twister_engine {
     static constexpr result_type max() { return low_bits(w); }
 
     constexpr void seed(result_type value = default_seed) {
+        // At least an unsigned int: anything narrower is promoted to int, which can overflow.
+        using Word = conditional_t<(sizeof(UIntType) < sizeof(unsigned int)), unsigned int, UIntType>;
+
         x_[0] = value & max();
         for (size_t i = 1; i < n; i++) {
-            x_[i] = (f * (x_[i - 1] ^ (x_[i - 1] >> (w - 2))) + i) & max();
+            x_[i] = (Word(f) * (x_[i - 1] ^ (x_[i - 1] >> (w - 2))) + i) & max();
         }
         pos_ = 0;
     }
@@ -365,9 +368,14 @@ class uniform_real_distribution {
     }
     template <typename Gen>
     result_type operator()(Gen &gen, const param_type &param) {
-        const RealType unit =
-            generate_canonical<RealType, numeric_limits<RealType>::digits>(gen);
-        return unit * (param.b() - param.a()) + param.a();
+        RealType val;
+        do {
+            const RealType unit =
+                generate_canonical<RealType, numeric_limits<RealType>::digits>(gen);
+            val = unit * (param.b() - param.a()) + param.a();
+            // Rounding can take it to b, which is not in the range unless there is nothing else.
+        } while (val >= param.b() && param.a() < param.b());
+        return val;
     }
 
     friend constexpr bool operator==(const uniform_real_distribution &lhs,

@@ -66,6 +66,19 @@ static_assert(std::mt19937_64::max() == UINT64_MAX);
 static_assert(std::minstd_rand(0) == std::minstd_rand(1), "0 is not a usable state");
 static_assert(std::minstd_rand(1) != std::minstd_rand(2));
 
+// An engine of a type narrower than int, with constants that take the seeding past the range of an
+// int. Being a constant expression rules out undefined behavior.
+using Mt16 = std::mersenne_twister_engine<uint16_t, 16, 4, 2, 8, 0x9908, 5, 0xffff, 3, 0x9d2c, 7,
+                                          0xefc6, 9, 65535>;
+constexpr uint16_t mt16_output(uint16_t seed, unsigned long long skip) {
+    Mt16 engine(seed);
+    engine.discard(skip);
+    return engine();
+}
+static_assert(mt16_output(65535, 0) == 0xdaf1);
+static_assert(mt16_output(65535, 1) == 0x5c96);
+static_assert(mt16_output(65535, 7) == 0x443e);
+
 // The standard specifies the 10000th output of a default constructed engine.
 template <typename Engine>
 typename Engine::result_type output_10000() {
