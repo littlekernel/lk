@@ -19,31 +19,30 @@
 #include <kernel/mutex.h>
 #include <kernel/vm.h>
 #include <lib/bio.h>
-#include <lk/list.h>
+#include <lk/compiler.h>
 #include <lk/err.h>
+#include <lk/list.h>
+#include <lk/trace.h>
 #include <malloc.h>
 #include <string.h>
+#include <type_traits>
 #include <uefi/protocols/block_io_protocol.h>
 #include <uefi/types.h>
 
-#include "defer.h"
-#include "io_stack.h"
 #include "io_buffer.h"
+#include "io_stack.h"
 #include "protocol_table_priv.h"
 #include "uefi_platform.h"
 
-namespace {
+#define LOCAL_TRACE 0
 
-struct EfiBlockIoInterface {
-  EfiBlockIoProtocol protocol;
-  void *dev;
-  EfiBlockIoMedia media;
-};
+static_assert(std::is_standard_layout_v<TrackedBdev>);
+
+namespace {
 
 EfiStatus read_blocks(EfiBlockIoProtocol *self, uint32_t media_id, uint64_t lba,
                       size_t buffer_size, void *buffer) {
-  auto interface = reinterpret_cast<EfiBlockIoInterface *>(self);
-  auto dev = reinterpret_cast<bdev_t *>(interface->dev);
+  bdev_t *dev = containerof(self, TrackedBdev, block_io)->dev;
   if (lba >= dev->block_count) {
     printf("OOB read %s %llu %u\n", dev->name, lba, dev->block_count);
     return EFI_STATUS_END_OF_MEDIA;
@@ -81,20 +80,7 @@ EfiStatus reset(EfiBlockIoProtocol *self, bool extended_verification) {
   printf("%s is called\n", __FUNCTION__);
   return EFI_STATUS_UNSUPPORTED;
 }
-}  // namespace
 
-namespace {
-// Each distinct bdev opened during the current image run is tracked once, with
-// a count of how many UEFI opens are still outstanding. Reusing an already-open
-// device keeps the list bounded by the number of bdevs rather than the
-// cumulative number of OpenProtocol calls. The underlying bio reference is
-// taken on the first open and released by close_tracked_bdev() when the last
-// open closes, or by close_tracked_bdevs() at teardown.
-struct TrackedBdev {
-  list_node node;
-  bdev_t *dev;
-  size_t open_count;
-};
 list_node tracked_bdevs = LIST_INITIAL_VALUE(tracked_bdevs);
 Mutex tracked_bdevs_mutex;
 
@@ -107,107 +93,115 @@ TrackedBdev *find_tracked_bdev_locked(const char *name) {
   }
   return nullptr;
 }
-}  // namespace
 
-EfiStatus open_tracked_bdev(const char *name, bdev_t **out_dev) {
-  *out_dev = nullptr;
-  AutoLock lock{&tracked_bdevs_mutex};
-  // Reuse a device that is already open so repeated OpenProtocol calls share a
-  // single bio reference and tracking node instead of growing the list.
-  if (TrackedBdev *existing = find_tracked_bdev_locked(name)) {
-    existing->open_count++;
-    *out_dev = existing->dev;
-    return EFI_STATUS_SUCCESS;
+size_t total_opens(const TrackedBdev &entry) {
+  size_t total = 0;
+  for (size_t count : entry.opens) {
+    total += count;
   }
-  bdev_t *dev = bio_open(name);
-  if (dev == nullptr) {
-    return EFI_STATUS_NOT_FOUND;
-  }
-  bool dev_is_tracked = false;
-  DEFER {
-    if (!dev_is_tracked) {
-      bio_close(dev);
-    }
-  };
-  auto *node = reinterpret_cast<TrackedBdev *>(malloc(sizeof(TrackedBdev)));
-  if (node == nullptr) {
-    // Can't remember the reference, so don't hand out an untracked one.
-    printf("%s: out of memory tracking %s\n", __FUNCTION__, name);
-    return EFI_STATUS_OUT_OF_RESOURCES;
-  }
-  node->node = LIST_INITIAL_CLEARED_VALUE;
-  node->dev = dev;
-  node->open_count = 1;
-  list_add_tail(&tracked_bdevs, &node->node);
-  dev_is_tracked = true;
-  *out_dev = dev;
-  return EFI_STATUS_SUCCESS;
+  return total;
 }
 
-bool close_tracked_bdev(const char *name) {
+}  // namespace
+
+EfiStatus open_tracked_bdev(const char *name, BlockProtocolSlot slot,
+                            TrackedBdev **out_tracked) {
+  *out_tracked = nullptr;
+  if (name == nullptr) {
+    return EFI_STATUS_INVALID_PARAMETER;
+  }
   AutoLock lock{&tracked_bdevs_mutex};
   TrackedBdev *entry = find_tracked_bdev_locked(name);
   if (entry == nullptr) {
-    return false;
+    bdev_t *dev = bio_open(name);
+    if (dev == nullptr) {
+      return EFI_STATUS_NOT_FOUND;
+    }
+    entry = static_cast<TrackedBdev *>(malloc(sizeof(TrackedBdev)));
+    if (entry == nullptr) {
+      bio_close(dev);
+      printf("%s: out of memory tracking %s\n", __FUNCTION__, name);
+      return EFI_STATUS_OUT_OF_RESOURCES;
+    }
+    memset(entry, 0, sizeof(*entry));
+    entry->node = LIST_INITIAL_CLEARED_VALUE;
+    entry->dev = dev;
+    entry->media.block_size = dev->block_size;
+    entry->media.io_align = dev->block_size;
+    entry->media.last_block = dev->block_count - 1;
+    list_add_tail(&tracked_bdevs, &entry->node);
   }
+  entry->opens[static_cast<size_t>(slot)]++;
+  *out_tracked = entry;
+  return EFI_STATUS_SUCCESS;
+}
 
-  // Release the bio reference only once the last outstanding open closes.
-  if (--entry->open_count == 0) {
-    list_delete(&entry->node);
-    bio_close(entry->dev);
-    free(entry);
+EfiStatus close_tracked_bdev(const char *name, BlockProtocolSlot slot) {
+  if (name == nullptr) {
+    return EFI_STATUS_INVALID_PARAMETER;
   }
-  return true;
+  TrackedBdev *stale_entry = nullptr;
+  {
+    AutoLock lock{&tracked_bdevs_mutex};
+    TrackedBdev *entry = find_tracked_bdev_locked(name);
+    if (entry == nullptr) {
+      return EFI_STATUS_NOT_FOUND;
+    }
+    const size_t idx = static_cast<size_t>(slot);
+    if (entry->opens[idx] == 0) {
+      return EFI_STATUS_NOT_FOUND;
+    }
+    entry->opens[idx]--;
+    if (total_opens(*entry) == 0) {
+      list_delete(&entry->node);
+      stale_entry = entry;
+    }
+  }
+  if (stale_entry != nullptr) {
+    bio_close(stale_entry->dev);
+    free(stale_entry);
+  }
+  return EFI_STATUS_SUCCESS;
 }
 
 void close_tracked_bdevs() {
-  AutoLock lock{&tracked_bdevs_mutex};
+  list_node to_close = LIST_INITIAL_VALUE(to_close);
+  {
+    AutoLock lock{&tracked_bdevs_mutex};
+    TrackedBdev *entry;
+    while ((entry = list_remove_head_type(&tracked_bdevs, TrackedBdev, node)) !=
+           nullptr) {
+      list_add_tail(&to_close, &entry->node);
+    }
+  }
   TrackedBdev *entry;
-  while ((entry = list_remove_head_type(&tracked_bdevs, TrackedBdev, node)) !=
+  while ((entry = list_remove_head_type(&to_close, TrackedBdev, node)) !=
          nullptr) {
     bio_close(entry->dev);
     free(entry);
   }
 }
 
-__WEAK EfiStatus open_block_device(EfiHandle handle, const void** intf) {
-  printf("%s(%p)\n", __FUNCTION__, handle);
+__WEAK EfiStatus open_block_device(EfiHandle handle, const void **intf) {
+  LTRACEF("(%p)\n", handle);
   if (get_io_stack() == nullptr) {
     return EFI_STATUS_OUT_OF_RESOURCES;
   }
-  bdev_t *dev = nullptr;
-  EfiStatus status =
-      open_tracked_bdev(reinterpret_cast<const char *>(handle), &dev);
+  TrackedBdev *tracked = nullptr;
+  const EfiStatus status = open_tracked_bdev(
+      static_cast<const char *>(handle), BlockProtocolSlot::kBlockIo, &tracked);
   if (status != EFI_STATUS_SUCCESS) {
-    if (status == EFI_STATUS_NOT_FOUND) {
-      printf("%s: no such block device\n", __FUNCTION__);
-    }
     return status;
   }
-  bool close_dev_on_failure = true;
-  DEFER {
-    if (close_dev_on_failure) {
-      close_tracked_bdev(reinterpret_cast<const char *>(handle));
-    }
+  tracked->block_io = {
+      .revision = EFI_BLOCK_IO_PROTOCOL_REVISION,
+      .media = &tracked->media,
+      .reset = reset,
+      .read_blocks = read_blocks,
+      .write_blocks = write_blocks,
+      .flush_blocks = flush_blocks,
   };
-  const auto interface = reinterpret_cast<EfiBlockIoInterface *>(
-      uefi_malloc(sizeof(EfiBlockIoInterface)));
-  if (interface == nullptr) {
-    return EFI_STATUS_OUT_OF_RESOURCES;
-  }
-  memset(interface, 0, sizeof(EfiBlockIoInterface));
-  interface->dev = dev;
-  interface->protocol.revision = EFI_BLOCK_IO_PROTOCOL_REVISION;
-  interface->protocol.reset = reset;
-  interface->protocol.read_blocks = read_blocks;
-  interface->protocol.write_blocks = write_blocks;
-  interface->protocol.flush_blocks = flush_blocks;
-  interface->protocol.media = &interface->media;
-  interface->media.block_size = dev->block_size;
-  interface->media.io_align = interface->media.block_size;
-  interface->media.last_block = dev->block_count - 1;
-  *intf = interface;
-  close_dev_on_failure = false;
+  *intf = &tracked->block_io;
   return EFI_STATUS_SUCCESS;
 }
 
@@ -248,10 +242,8 @@ EfiStatus list_block_devices(size_t *num_handles, EfiHandle *buf) {
 }
 
 EfiStatus close_block_device(EfiHandle handle) {
-  // Balance the bio reference taken by open_tracked_bdev(); teardown still
-  // reclaims any opens the app never closed.
-  close_tracked_bdev(reinterpret_cast<const char *>(handle));
-  return EFI_STATUS_SUCCESS;
+  return close_tracked_bdev(static_cast<const char *>(handle),
+                            BlockProtocolSlot::kBlockIo);
 }
 
 UEFI_DEFAULT_PROTOCOL(EFI_BLOCK_IO_PROTOCOL_GUID, .open = open_block_device,

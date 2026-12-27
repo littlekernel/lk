@@ -20,6 +20,7 @@
 #include <kernel/thread.h>
 #include <kernel/vm.h>
 #include <lib/bio.h>
+#include <lk/compiler.h>
 #include <lk/err.h>
 #include <lk/trace.h>
 #include <stddef.h>
@@ -28,7 +29,6 @@
 #include <uefi/types.h>
 
 #include "blockio_protocols.h"
-#include "defer.h"
 #include "events.h"
 #include "io_stack.h"
 #include "io_buffer.h"
@@ -40,12 +40,6 @@
 #define LOCAL_TRACE 0
 
 namespace {
-
-struct EfiBlockIo2Interface {
-  EfiBlockIo2Protocol protocol;
-  EfiBlockIoMedia media;
-  void* dev;
-};
 
 EfiStatus reset(EfiBlockIo2Protocol* self, bool extended_verification) {
   return EFI_STATUS_UNSUPPORTED;
@@ -127,8 +121,7 @@ EfiStatus read_blocks_async(bdev_t* dev, uint64_t lba, EfiBlockIo2Token* token,
 EfiStatus read_blocks_trampoline(EfiBlockIo2Protocol* self, uint32_t media_id,
                                  uint64_t lba, EfiBlockIo2Token* token,
                                  size_t buffer_size, void* buffer) {
-  auto interface = reinterpret_cast<EfiBlockIo2Interface*>(self);
-  auto dev = reinterpret_cast<bdev_t*>(interface->dev);
+  bdev_t* dev = containerof(self, TrackedBdev, block_io2)->dev;
   return call_on_io_stack(read_blocks_async, dev, lba, token, buffer_size,
                           buffer);
 }
@@ -155,45 +148,33 @@ EfiStatus flush_blocks_ex(EfiBlockIo2Protocol* self, EfiBlockIo2Token* token) {
 }  // namespace
 
 __WEAK EfiStatus open_async_block_device(EfiHandle handle, const void** intf) {
-  bdev_t *dev = nullptr;
-  EfiStatus status =
-      open_tracked_bdev(reinterpret_cast<const char*>(handle), &dev);
-  if (status != EFI_STATUS_SUCCESS) {
-    if (status == EFI_STATUS_NOT_FOUND) {
-      printf("%s: no such block device\n", __FUNCTION__);
-    }
-    return status;
-  }
-  bool close_dev_on_failure = true;
-  DEFER {
-    if (close_dev_on_failure) {
-      close_tracked_bdev(reinterpret_cast<const char*>(handle));
-    }
-  };
-  printf("%s(%s)\n", __FUNCTION__, dev->name);
-  auto interface = reinterpret_cast<EfiBlockIo2Interface*>(
-      uefi_malloc(sizeof(EfiBlockIo2Interface)));
-  if (interface == nullptr) {
+  LTRACEF("(%p)\n", handle);
+  if (get_io_stack() == nullptr) {
     return EFI_STATUS_OUT_OF_RESOURCES;
   }
-  auto protocol = &interface->protocol;
-  auto media = &interface->media;
-  protocol->media = media;
-  protocol->reset = reset;
-  protocol->read_blocks_ex = read_blocks_trampoline;
-  protocol->write_blocks_ex = write_blocks_ex;
-  protocol->flush_blocks_ex = flush_blocks_ex;
-  media->block_size = dev->block_size;
-  media->io_align = media->block_size;
-  media->last_block = dev->block_count - 1;
-  interface->dev = dev;
-  *intf = interface;
-  close_dev_on_failure = false;
-
+  TrackedBdev* tracked = nullptr;
+  const EfiStatus status = open_tracked_bdev(
+      static_cast<const char*>(handle), BlockProtocolSlot::kBlockIo2, &tracked);
+  if (status != EFI_STATUS_SUCCESS) {
+    return status;
+  }
+  tracked->block_io2 = {
+      .media = &tracked->media,
+      .reset = reset,
+      .read_blocks_ex = read_blocks_trampoline,
+      .write_blocks_ex = write_blocks_ex,
+      .flush_blocks_ex = flush_blocks_ex,
+  };
+  *intf = &tracked->block_io2;
   return EFI_STATUS_SUCCESS;
+}
+
+EfiStatus close_async_block_device(EfiHandle handle) {
+  return close_tracked_bdev(static_cast<const char*>(handle),
+                            BlockProtocolSlot::kBlockIo2);
 }
 
 UEFI_DEFAULT_PROTOCOL(EFI_BLOCK_IO2_PROTOCOL_GUID,
                       .open = open_async_block_device,
-                      .close = close_block_device,
+                      .close = close_async_block_device,
                       .list_handles = list_block_devices);

@@ -15,11 +15,9 @@
  *
  */
 
-#ifndef __LIB_UEFI_BLOCKIO2_PROTOCOL_H_
-#define __LIB_UEFI_BLOCKIO2_PROTOCOL_H_
+#pragma once
 
 #include <uefi/types.h>
 
 EfiStatus open_async_block_device(EfiHandle handle, const void **intf);
-
-#endif
+EfiStatus close_async_block_device(EfiHandle handle);
