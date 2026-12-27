@@ -467,38 +467,39 @@ static void remove_socket_from_list(tcp_socket_t *s) {
 /* Pick a local port for an outgoing connection from the dynamic range,
  * skipping any port a listed socket already uses (a collision with a
  * listener would make loopback connections match their own mirrored
- * 4-tuple). Returns 0 if the whole range is somehow in use.
+ * 4-tuple). That goes for the remote port too: the accepted end of a
+ * loopback connection stays in TIME_WAIT after ours is gone, and swallows
+ * the SYN of a new connection from the same port. Every search starts at a
+ * new random port, so that seeing one port does not give away the next.
+ * Returns 0 if the whole range is somehow in use.
+ *
+ * Called with the list lock held. The caller lists the socket before
+ * releasing it, or another connection could be given the same port.
  */
 static uint16_t alloc_ephemeral_port(void) {
-    static uint16_t next_ephemeral;
+    DEBUG_ASSERT(is_mutex_held(&tcp_socket_list_lock));
 
-    mutex_acquire(&tcp_socket_list_lock);
+    const uint32_t first = 49152;
+    const uint32_t count = 65536 - first;
+    const uint32_t start = arc4random_uniform(count);
 
-    if (next_ephemeral == 0) {
-        next_ephemeral = (uint16_t)(49152 + arc4random_uniform(16384));
-    }
-
-    uint16_t port = 0;
-    for (int tries = 0; tries < 16384; tries++) {
-        uint16_t candidate = next_ephemeral;
-        next_ephemeral = (next_ephemeral < 65535) ? next_ephemeral + 1 : 49152;
+    for (uint32_t i = 0; i < count; i++) {
+        const uint16_t candidate = (uint16_t)(first + (start + i) % count);
 
         bool in_use = false;
         tcp_socket_t *e;
         list_for_every_entry(&tcp_socket_list, e, tcp_socket_t, node) {
-            if (e->local_port == candidate) {
+            if (e->local_port == candidate || e->remote_port == candidate) {
                 in_use = true;
                 break;
             }
         }
         if (!in_use) {
-            port = candidate;
-            break;
+            return candidate;
         }
     }
 
-    mutex_release(&tcp_socket_list_lock);
-    return port;
+    return 0;
 }
 
 static void inc_socket_ref(tcp_socket_t *s) {
@@ -1875,13 +1876,19 @@ status_t tcp_connect(tcp_socket_t **handle, uint32_t addr, uint16_t port) {
 
     // set up the socket for outgoing connections
     s->local_ip = netif->ipv4_addr;
+    s->remote_ip = addr;
+    s->remote_port = port;
+
+    /* pick a port and insert atomically; lookups skip the socket while it is still closed */
+    mutex_acquire(&tcp_socket_list_lock);
     s->local_port = alloc_ephemeral_port();
     if (s->local_port == 0) {
+        mutex_release(&tcp_socket_list_lock);
         dec_socket_ref(s);
         return ERR_NO_RESOURCES;
     }
-    s->remote_ip = addr;
-    s->remote_port = port;
+    list_add_head(&tcp_socket_list, &s->node);
+    mutex_release(&tcp_socket_list_lock);
 
     if (LOCAL_TRACE) {
         dump_socket(s);
@@ -1891,7 +1898,6 @@ status_t tcp_connect(tcp_socket_t **handle, uint32_t addr, uint16_t port) {
     mutex_acquire(&s->lock);
 
     s->state = STATE_SYN_SENT;
-    add_socket_to_list(s);
 
     /* the handshake doubles as the first round trip measurement */
     tcp_rtt_start(s, s->tx_win_low);
