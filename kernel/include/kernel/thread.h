@@ -53,7 +53,6 @@ enum thread_tls_list {
 #ifdef WITH_LIB_LKUSER
     TLS_ENTRY_LKUSER,
 #endif
-    TLS_ENTRY_ERRNO,
     MAX_TLS_ENTRY
 };
 
@@ -113,6 +112,9 @@ typedef struct thread {
 
     // thread local storage
     uintptr_t tls[MAX_TLS_ENTRY];
+
+    // the C library's errno
+    int libc_errno;
 
     char name[32];
 
