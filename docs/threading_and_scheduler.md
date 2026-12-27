@@ -268,7 +268,6 @@ Available TLS entries depend on build configuration:
 - **TLS_ENTRY_CONSOLE**: Current console context (requires `WITH_LIB_CONSOLE`)
 - **TLS_ENTRY_UTHREAD**: User-mode thread context (requires `WITH_LIB_UTHREAD`)
 - **TLS_ENTRY_LKUSER**: LK user library context (requires `WITH_LIB_LKUSER`)
-- **TLS_ENTRY_ERRNO**: Thread-safe errno value (always available)
 
 ### TLS API
 
@@ -279,7 +278,9 @@ uintptr_t tls_set(uint entry, uintptr_t val);  // Macro; entry must be a compile
 
 ### Usage Notes
 
-Conditional TLS entries are only included when their corresponding library is compiled in. A new thread inherits every TLS entry from the thread that created it, except `TLS_ENTRY_ERRNO`, which is always available and starts at 0 to support thread-safe errno handling.
+TLS entries are only included when their corresponding library is compiled in. A new thread inherits every TLS entry from the thread that created it.
+
+`errno` is not a TLS entry but a member of `thread_t`, always available. It starts at 0 in a new thread.
 
 ## Debugging and Statistics
 

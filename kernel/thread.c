@@ -213,7 +213,6 @@ thread_t *thread_create_etc(thread_t *t, const char *name, thread_start_routine 
     for (i=0; i < MAX_TLS_ENTRY; i++) {
         t->tls[i] = current_thread->tls[i];
     }
-    t->tls[TLS_ENTRY_ERRNO] = 0; /* clear errno */
 
     /* set up the initial stack frame */
     arch_thread_initialize(t);
