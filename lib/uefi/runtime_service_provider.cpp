@@ -110,12 +110,9 @@ EfiStatus SetVariable(const uint16_t* VariableName, const EfiGuid* VendorGuid,
 
   /* Only volatile variables are supported */
   if ((Attributes & EFI_VARIABLE_NON_VOLATILE) == 0) {
-    efi_set_variable(reinterpret_cast<const char16_t *>(VariableName),
-                     VendorGuid,
-                     Attributes,
-                     reinterpret_cast<const char *>(Data),
-                     DataSize);
-    return EFI_STATUS_SUCCESS;
+    return efi_set_variable(reinterpret_cast<const char16_t *>(VariableName),
+                            VendorGuid, Attributes,
+                            reinterpret_cast<const char *>(Data), DataSize);
   }
 
   printf("%s: only volatile variables are supported. Attributes = 0x%x\n",

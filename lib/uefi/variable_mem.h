@@ -33,11 +33,11 @@ EfiStatus efi_get_variable(const char16_t *variable_name,
                            uint32_t *attribute,
                            char **data,
                            size_t *data_size);
-void efi_set_variable(const char16_t *variable_name,
-                      const EfiGuid *guid,
-                      uint32_t attribute,
-                      const char *data,
-                      size_t data_len);
+EfiStatus efi_set_variable(const char16_t *variable_name,
+                           const EfiGuid *guid,
+                           uint32_t attribute,
+                           const char *data,
+                           size_t data_len);
 
 void efi_list_variable(void);
 #endif

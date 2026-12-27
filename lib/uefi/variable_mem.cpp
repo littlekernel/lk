@@ -17,10 +17,12 @@
 
 #include "variable_mem.h"
 
+#include <kernel/mutex.h>
+#include <lk/list.h>
+#include <malloc.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <malloc.h>
-#include <lk/list.h>
 #include <uefi/types.h>
 #include "charset.h"
 
@@ -38,9 +40,10 @@ namespace {
 }
 
 static list_node variables_in_mem = LIST_INITIAL_VALUE(variables_in_mem);
+static Mutex variables_mutex;
 
-static EfiVariable * search_existing_variable(const char16_t *varname,
-                                              const EfiGuid *guid) {
+static EfiVariable *search_existing_variable_locked(const char16_t *varname,
+                                                    const EfiGuid *guid) {
   /* search for existing variable */
   struct EfiVariable *var = nullptr;
   list_for_every_entry(&variables_in_mem, var, struct EfiVariable, node) {
@@ -60,14 +63,18 @@ EfiStatus efi_get_variable(const char16_t *variable_name,
                            uint32_t *attribute,
                            char **data,
                            size_t *data_size) {
-  struct EfiVariable *var = search_existing_variable(variable_name, guid);
-
   if (data)
     *data = nullptr;
   if (data_size)
     *data_size = 0;
   if (attribute)
     *attribute = 0;
+  if (variable_name == nullptr) {
+    return EFI_STATUS_INVALID_PARAMETER;
+  }
+
+  AutoLock lock{&variables_mutex};
+  struct EfiVariable *var = search_existing_variable_locked(variable_name, guid);
   if (var) {
     if (data)
       *data = var->Data;
@@ -80,12 +87,20 @@ EfiStatus efi_get_variable(const char16_t *variable_name,
   return EFI_STATUS_NOT_FOUND;
 }
 
-void efi_set_variable(const char16_t *variable_name,
-                      const EfiGuid *guid,
-                      uint32_t attribute,
-                      const char *data,
-                      size_t data_len) {
-  struct EfiVariable *var = search_existing_variable(variable_name, guid);
+EfiStatus efi_set_variable(const char16_t *variable_name,
+                           const EfiGuid *guid,
+                           uint32_t attribute,
+                           const char *data,
+                           size_t data_len) {
+  if (variable_name == nullptr || variable_name[0] == 0) {
+    return EFI_STATUS_INVALID_PARAMETER;
+  }
+  if (data_len > 0 && data == nullptr) {
+    return EFI_STATUS_INVALID_PARAMETER;
+  }
+
+  AutoLock lock{&variables_mutex};
+  struct EfiVariable *var = search_existing_variable_locked(variable_name, guid);
 
   /* A zero-size write deletes the variable, but only when this is not an
    * append. With EFI_VARIABLE_APPEND_WRITE set, appending zero bytes is a
@@ -96,51 +111,57 @@ void efi_set_variable(const char16_t *variable_name,
       free(var->Data);
       free(var);
     }
-    return;
+    return EFI_STATUS_SUCCESS;
   }
 
-  /* alloc new variable if it is not existed */
-  if (!var) {
+  /* Allocate the replacement buffer (and new entry when creating) before
+   * mutating the store so OOM leaves existing state unchanged. */
+  const bool append = (attribute & EFI_VARIABLE_APPEND_WRITE) != 0;
+  const size_t prefix_len =
+      (var != nullptr && append && var->Data != nullptr) ? var->DataLen : 0;
+  if (data_len > SIZE_MAX - prefix_len) {
+    return EFI_STATUS_OUT_OF_RESOURCES;
+  }
+  const size_t new_len = prefix_len + data_len;
+  char *new_data = reinterpret_cast<char *>(malloc(new_len));
+  if (new_data == nullptr) {
+    return EFI_STATUS_OUT_OF_RESOURCES;
+  }
+  if (prefix_len > 0) {
+    memcpy(new_data, var->Data, prefix_len);
+  }
+  memcpy(new_data + prefix_len, data, data_len);
+
+  if (var == nullptr) {
     var = reinterpret_cast<struct EfiVariable *>(malloc(sizeof(struct EfiVariable)));
+    if (var == nullptr) {
+      free(new_data);
+      return EFI_STATUS_OUT_OF_RESOURCES;
+    }
     memset(var, 0, sizeof(struct EfiVariable));
     var->node = LIST_INITIAL_CLEARED_VALUE;
     size_t name_len = utf16_strlen(variable_name);
-    if (name_len >= kVarNameMax)
-	name_len = kVarNameMax - 1;
+    if (name_len >= kVarNameMax) {
+      name_len = kVarNameMax - 1;
+    }
     memcpy(var->VariableName, variable_name, name_len * sizeof(char16_t));
     list_add_tail(&variables_in_mem, &var->node);
-  }
-  /* EFI_VARIABLE_APPEND_WRITE concatenates onto the existing value; a plain
-   * write replaces it. (The data_len == 0 cases were handled above.) */
-  const bool append = (attribute & EFI_VARIABLE_APPEND_WRITE) != 0;
-  if (append && var->Data != nullptr && var->DataLen > 0) {
-    const size_t combined_len = var->DataLen + data_len;
-    char *combined = reinterpret_cast<char *>(malloc(combined_len));
-    if (combined == nullptr) {
-      /* Out of memory: leave the existing value intact instead of losing it. */
-      return;
-    }
-    memcpy(combined, var->Data, var->DataLen);
-    memcpy(combined + var->DataLen, data, data_len);
-    free(var->Data);
-    var->Data = combined;
-    var->DataLen = combined_len;
   } else {
-    if (var->Data) {
-      free(var->Data);
-    }
-    var->Data = reinterpret_cast<char *>(malloc(data_len));
-    memcpy(var->Data, data, data_len);
-    var->DataLen = data_len;
+    free(var->Data);
   }
+
+  var->Data = new_data;
+  var->DataLen = new_len;
   /* The append bit is a per-call modifier, not stored variable state. */
   var->Attributes = attribute & ~EFI_VARIABLE_APPEND_WRITE;
   if (guid) {
     memcpy(&var->VendorGuid, guid, sizeof(EfiGuid));
   }
+  return EFI_STATUS_SUCCESS;
 }
 
 void efi_list_variable(void) {
+  AutoLock lock{&variables_mutex};
   struct EfiVariable *var = nullptr;
   list_for_every_entry(&variables_in_mem, var, struct EfiVariable, node) {
     char varname[kVarNameMax];

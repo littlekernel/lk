@@ -17,7 +17,12 @@
 
 #include "charset.h"
 
+#include <lk/err.h>
+
 size_t utf16_strlen(const char16_t *str) {
+  if (str == nullptr) {
+    return 0;
+  }
   size_t len = 0;
 
   for (; *str; str++) {
@@ -47,6 +52,9 @@ int utf16_strcmp(const char16_t *s1, const char16_t *s2) {
  * it only supports us-ascii input right now.
  */
 int utf8_to_utf16(char16_t *dest, const char *src, size_t size) {
+  if (dest == nullptr || src == nullptr || size == 0) {
+    return ERR_INVALID_ARGS;
+  }
   size_t i = 0;
   for (; i < size - 1 && *src; i++, src++) {
     dest[i] = *src;
@@ -63,6 +71,9 @@ int utf8_to_utf16(char16_t *dest, const char *src, size_t size) {
  * it only supports us-ascii output right now.
  */
 int utf16_to_utf8(char *dest, const char16_t *src, size_t size) {
+  if (dest == nullptr || src == nullptr || size == 0) {
+    return ERR_INVALID_ARGS;
+  }
   size_t i = 0;
   for (; i < size - 1 && *src; i++, src++) {
     dest[i] = *src;

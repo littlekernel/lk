@@ -364,8 +364,12 @@ int load_sections_and_execute(ImageReader *reader,
   table.configuration_table = configuration_table;
   DEFER { free_pages(configuration_table, 1); };
   memset(configuration_table, 0, PAGE_SIZE);
-  setup_configuration_table(&table, configuration_table);
-  auto status = platform_setup_system_table(&table);
+  auto status = setup_configuration_table(&table, configuration_table);
+  if (status != EFI_STATUS_SUCCESS) {
+    printf("setup_configuration_table failed: %lu\n", status);
+    return -static_cast<int>(status);
+  }
+  status = platform_setup_system_table(&table);
   if (status != EFI_STATUS_SUCCESS) {
     printf("platform_setup_system_table failed: %lu\n", status);
     return -static_cast<int>(status);
@@ -433,8 +437,13 @@ int cmd_uefi_set_variable(int argc, const console_cmd_args *argv) {
   EfiGuid guid = EFI_GLOBAL_VARIABLE_GUID;
   char16_t buffer[128];
   utf8_to_utf16(buffer, argv[1].str, sizeof(buffer) / sizeof(buffer[0]));
-  efi_set_variable(buffer, &guid, EFI_VARIABLE_BOOTSERVICE_ACCESS, argv[2].str,
-                   strlen(argv[2].str));
+  const EfiStatus status = efi_set_variable(
+      buffer, &guid, EFI_VARIABLE_BOOTSERVICE_ACCESS, argv[2].str,
+      strlen(argv[2].str));
+  if (status != EFI_STATUS_SUCCESS) {
+    printf("Failed to set variable: %lu\n", status);
+    return ERR_NO_MEMORY;
+  }
   return 0;
 }
 
