@@ -146,7 +146,7 @@ bool run_payload() {
   // The payload prints the checks that fail. The first load can also grow the
   // kernel heap, which keeps its pages, so it is the second that is measured.
   ASSERT_EQ(0, load_pe_blockdev(image.name), "the payload's checks");
-  EXPECT_EQ(1u, g_erase_record.calls, "blocking erase reached the bdev");
+  EXPECT_EQ(2u, g_erase_record.calls, "blocking erases reached the bdev");
   EXPECT_EQ(static_cast<off_t>(kFixtureEraseLba * kFixtureDiskBlockSize),
             g_erase_record.last_offset, "erase byte offset");
   EXPECT_EQ(kFixtureEraseBlocks * kFixtureDiskBlockSize,
@@ -169,7 +169,7 @@ bool run_payload() {
   const size_t before = free_pages();
   EXPECT_EQ(0, load_pe_blockdev(image.name), "a second run");
   EXPECT_EQ(before, free_pages(), "the run leaked PMM pages");
-  EXPECT_EQ(2u, g_erase_record.calls, "second run erased once");
+  EXPECT_EQ(4u, g_erase_record.calls, "second run erased twice");
   EXPECT_EQ(1, atomic_load_explicit(&image.ref, memory_order_relaxed),
             "the loader leaked a BIO reference");
   EXPECT_EQ(1, atomic_load_explicit(&disk.ref, memory_order_relaxed),

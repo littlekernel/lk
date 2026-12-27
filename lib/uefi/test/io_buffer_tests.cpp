@@ -184,6 +184,46 @@ bool protocol_buffers() {
       ASSERT_EQ(reads_before, read_calls, "empty blocking read must not submit BIO");
     }
   }
+
+  // Blocking reads (null token or null event) complete synchronously, and
+  // unaligned / tail-OOB requests fail upfront before touching BIO.
+  dev->read_async = nullptr;
+  memset(buffer, 0, length);
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
+            async->read_blocks_ex(async, 0, 0, nullptr, length, buffer),
+            "blocking read with null token");
+  ASSERT_EQ(0xa7, static_cast<unsigned char>(buffer[length - 1]),
+            "blocking read wrote buffer");
+
+  auto *blocking =
+      static_cast<EfiBlockIo2Token *>(uefi_malloc(sizeof(EfiBlockIo2Token)));
+  ASSERT_NONNULL(blocking, "blocking token");
+  blocking->event = nullptr;
+  blocking->transaction_status = EFI_STATUS_NOT_READY;
+  memset(buffer, 0, length);
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
+            async->read_blocks_ex(async, 0, 0, blocking, length, buffer),
+            "blocking read with null event");
+  ASSERT_EQ(EFI_STATUS_SUCCESS, blocking->transaction_status,
+            "blocking read updates token status");
+  ASSERT_EQ(0xa7, static_cast<unsigned char>(buffer[length - 1]),
+            "blocking read with token wrote buffer");
+
+  const auto calls_before_invalid = read_calls;
+  ASSERT_EQ(EFI_STATUS_BAD_BUFFER_SIZE,
+            async->read_blocks_ex(async, 0, 0, blocking, 513, buffer),
+            "unaligned BlockIo2 read rejected");
+  ASSERT_EQ(EFI_STATUS_END_OF_MEDIA,
+            async->read_blocks_ex(async, 0, 127, blocking, 1024, buffer),
+            "tail-OOB BlockIo2 read rejected");
+  ASSERT_EQ(EFI_STATUS_BAD_BUFFER_SIZE,
+            sync->read_blocks(sync, 0, 0, 513, buffer),
+            "unaligned BlockIo read rejected");
+  ASSERT_EQ(EFI_STATUS_END_OF_MEDIA,
+            sync->read_blocks(sync, 0, 127, 1024, buffer),
+            "tail-OOB BlockIo read rejected");
+  ASSERT_EQ(calls_before_invalid, read_calls,
+            "invalid block reads must not submit BIO");
   END_TEST;
 }
 } // namespace

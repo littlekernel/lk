@@ -419,6 +419,7 @@ bool block_io_protocol() {
             services.open_protocol(disk.handle(), &EFI_BLOCK_IO_PROTOCOL_GUID,
                                    &intf, nullptr, nullptr, 0));
   const auto *block_io = static_cast<const EfiBlockIoProtocol *>(intf);
+  ASSERT_TRUE(block_io->media->media_present);
   ASSERT_EQ(TestDisk::kBlockCount - 1, block_io->media->last_block);
   ASSERT_EQ(references + 1,
             atomic_load_explicit(&disk.dev.ref, memory_order_relaxed),
@@ -473,6 +474,7 @@ bool block_io2_protocol() {
             services.open_protocol(disk.handle(), &EFI_BLOCK_IO2_PROTOCOL_GUID,
                                    &intf, nullptr, nullptr, 0));
   const auto *block_io2 = static_cast<const EfiBlockIo2Protocol *>(intf);
+  ASSERT_TRUE(block_io2->media->media_present);
   ASSERT_FALSE(block_io2->media->logical_partition);
   ASSERT_FALSE(block_io2->media->removable_media);
   ASSERT_FALSE(block_io2->media->read_only);

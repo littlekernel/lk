@@ -289,7 +289,7 @@ EfiStatus erase_blocks(EfiEraseBlockProtocol* self, uint32_t media_id,
     LTRACEF("block dev is NULL\n");
     return EFI_STATUS_NO_MEDIA;
   }
-  if (token->event != nullptr) {
+  if (token != nullptr && token->event != nullptr) {
     // TODO: Implement async IO
     LTRACEF("async erase not supported, token->event=%p\n", token->event);
     return EFI_STATUS_DEVICE_ERROR;
@@ -299,11 +299,34 @@ EfiStatus erase_blocks(EfiEraseBlockProtocol* self, uint32_t media_id,
     LTRACEF("OOB erase lba=%llu block_count=%u\n", lba, dev->block_count);
     return EFI_STATUS_INVALID_PARAMETER;
   }
+  if (size == 0) {
+    if (token != nullptr) {
+      token->transaction_status = EFI_STATUS_SUCCESS;
+    }
+    return EFI_STATUS_SUCCESS;
+  }
+  if (size % dev->block_size != 0) {
+    LTRACEF("unaligned erase size=0x%zx block_size=%zu\n", size,
+            dev->block_size);
+    return EFI_STATUS_INVALID_PARAMETER;
+  }
+  const size_t blocks = size / dev->block_size;
+  if (blocks > dev->block_count - lba) {
+    LTRACEF("OOB erase lba=%llu blocks=%zu block_count=%u\n", lba, blocks,
+            dev->block_count);
+    return EFI_STATUS_INVALID_PARAMETER;
+  }
 
   ssize_t ret = bio_erase(dev, lba * dev->block_size, size);
-  if (ret < 0) {
+  if (ret < 0 || static_cast<size_t>(ret) != size) {
     LTRACEF("bio_erase failed ret=%zd\n", ret);
+    if (token != nullptr) {
+      token->transaction_status = EFI_STATUS_DEVICE_ERROR;
+    }
     return EFI_STATUS_DEVICE_ERROR;
+  }
+  if (token != nullptr) {
+    token->transaction_status = EFI_STATUS_SUCCESS;
   }
   return EFI_STATUS_SUCCESS;
 }

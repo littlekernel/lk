@@ -51,15 +51,25 @@ EfiStatus read_blocks(EfiBlockIoProtocol *self, uint32_t media_id, uint64_t lba,
   if (buffer_size == 0) {
     return EFI_STATUS_SUCCESS;
   }
+  if (buffer_size % dev->block_size != 0) {
+    return EFI_STATUS_BAD_BUFFER_SIZE;
+  }
+  const size_t blocks = buffer_size / dev->block_size;
+  if (blocks > dev->block_count - lba) {
+    printf("OOB read %s %llu+%zu %u\n", dev->name, lba, blocks,
+           dev->block_count);
+    return EFI_STATUS_END_OF_MEDIA;
+  }
   void *kernel_buffer;
   if (uefi_buffer_to_kernel(buffer, buffer_size, &kernel_buffer) != NO_ERROR) {
     return EFI_STATUS_INVALID_PARAMETER;
   }
 
-  const size_t bytes_read = call_on_io_stack(
-      bio_read_block, dev, kernel_buffer, lba, buffer_size / dev->block_size);
-  if (bytes_read != buffer_size) {
-    printf("Failed to read %zu bytes from %s\n", buffer_size, dev->name);
+  const ssize_t bytes_read = call_on_io_stack(
+      bio_read_block, dev, kernel_buffer, lba, static_cast<uint>(blocks));
+  if (bytes_read < 0 || static_cast<size_t>(bytes_read) != buffer_size) {
+    printf("Failed to read %zu bytes from %s (%zd)\n", buffer_size, dev->name,
+           bytes_read);
     return EFI_STATUS_DEVICE_ERROR;
   }
   return EFI_STATUS_SUCCESS;
@@ -126,9 +136,10 @@ EfiStatus open_tracked_bdev(const char *name, BlockProtocolSlot slot,
     memset(entry, 0, sizeof(*entry));
     entry->node = LIST_INITIAL_CLEARED_VALUE;
     entry->dev = dev;
+    entry->media.media_present = true;
     entry->media.block_size = dev->block_size;
     entry->media.io_align = dev->block_size;
-    entry->media.last_block = dev->block_count - 1;
+    entry->media.last_block = dev->block_count > 0 ? dev->block_count - 1 : 0;
     list_add_tail(&tracked_bdevs, &entry->node);
   }
   entry->opens[static_cast<size_t>(slot)]++;
