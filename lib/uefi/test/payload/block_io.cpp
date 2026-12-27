@@ -122,7 +122,7 @@ void test_block_io() {
   };
 
   const uint32_t media_id = io->media->media_id;
-  KNOWN_GAP(io->media->media_present);
+  ASSERT_TRUE(io->media->media_present);
   // GBL skips handles with logical_partition set and requires power-of-2
   // io_align (0 or 1 means unaligned).
   ASSERT_TRUE(!io->media->logical_partition);
@@ -185,6 +185,7 @@ void test_block_io() {
     };
     auto *io2 =
         static_cast<EfiBlockIo2Protocol *>(const_cast<void *>(interface));
+    ASSERT_TRUE(io2->media->media_present);
     ASSERT_EQ(kBlock, io2->media->block_size);
     ASSERT_EQ(kLastBlock, io2->media->last_block);
 
@@ -283,6 +284,27 @@ void test_block_io() {
       ASSERT_EQ(EFI_STATUS_END_OF_MEDIA,
                 io2->read_blocks_ex(io2, media_id, kLastBlock + 1, &token,
                                     kBlock, g_buffer));
+      ASSERT_EQ(EFI_STATUS_END_OF_MEDIA,
+                io2->read_blocks_ex(io2, media_id, kLastBlock, &token,
+                                    2 * kBlock, g_buffer));
+      ASSERT_EQ(EFI_STATUS_BAD_BUFFER_SIZE,
+                io2->read_blocks_ex(io2, media_id, 0, &token, kBlock + 1,
+                                    g_buffer));
+
+      // Blocking ReadBlocksEx() with null token or null event.
+      memset(g_buffer, 0, kBlock);
+      ASSERT_EQ(EFI_STATUS_SUCCESS,
+                io2->read_blocks_ex(io2, media_id, 7, nullptr, kBlock,
+                                    g_buffer));
+      ASSERT_TRUE(holds_disk(g_buffer, 7, 1));
+      EfiBlockIo2Token blocking_token = {};
+      blocking_token.transaction_status = EFI_STATUS_NOT_READY;
+      memset(g_buffer, 0, kBlock);
+      ASSERT_EQ(EFI_STATUS_SUCCESS,
+                io2->read_blocks_ex(io2, media_id, 8, &blocking_token, kBlock,
+                                    g_buffer));
+      ASSERT_EQ(EFI_STATUS_SUCCESS, blocking_token.transaction_status);
+      ASSERT_TRUE(holds_disk(g_buffer, 8, 1));
     }
 
     // FlushBlocksEx() with an event must signal it on completion (GBL treats
@@ -368,8 +390,17 @@ void test_block_io() {
   ASSERT_EQ(EFI_STATUS_SUCCESS,
             erase->erase_blocks(erase, media_id, kFixtureEraseLba, &erase_token,
                                 kFixtureEraseBlocks * kBlock));
+  ASSERT_EQ(EFI_STATUS_SUCCESS, erase_token.transaction_status);
+  ASSERT_EQ(EFI_STATUS_SUCCESS,
+            erase->erase_blocks(erase, media_id, kFixtureEraseLba, nullptr,
+                                kFixtureEraseBlocks * kBlock));
   erase_token.transaction_status = EFI_STATUS_NOT_READY;
   ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
             erase->erase_blocks(erase, media_id, kLastBlock + 1, &erase_token,
                                 kBlock));
+  ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
+            erase->erase_blocks(erase, media_id, kLastBlock, &erase_token,
+                                2 * kBlock));
+  ASSERT_EQ(EFI_STATUS_INVALID_PARAMETER,
+            erase->erase_blocks(erase, media_id, 0, &erase_token, kBlock + 1));
 }

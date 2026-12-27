@@ -68,24 +68,45 @@ EfiStatus read_blocks_async(bdev_t* dev, uint64_t lba, EfiBlockIo2Token* token,
     printf("OOB async read %s %llu %u\n", dev->name, lba, dev->block_count);
     return EFI_STATUS_END_OF_MEDIA;
   }
-  if (token == nullptr) {
-    printf("Invalid token %p\n", token);
-    return EFI_STATUS_INVALID_PARAMETER;
-  }
   // BIO does not invoke its callback for an empty read.
   if (buffer_size == 0) {
-    if (token->event == nullptr) {
-      token->transaction_status = EFI_STATUS_SUCCESS;
-    } else {
-      async_read_callback(token, dev, 0);
+    if (token != nullptr) {
+      if (token->event == nullptr) {
+        token->transaction_status = EFI_STATUS_SUCCESS;
+      } else {
+        async_read_callback(token, dev, 0);
+      }
     }
     return EFI_STATUS_SUCCESS;
+  }
+  if (buffer_size % dev->block_size != 0) {
+    return EFI_STATUS_BAD_BUFFER_SIZE;
+  }
+  const size_t blocks = buffer_size / dev->block_size;
+  if (blocks > dev->block_count - lba) {
+    printf("OOB async read %s %llu+%zu %u\n", dev->name, lba, blocks,
+           dev->block_count);
+    return EFI_STATUS_END_OF_MEDIA;
   }
   void *kernel_buffer;
   if (uefi_buffer_to_kernel(buffer, buffer_size, &kernel_buffer) != NO_ERROR) {
     return EFI_STATUS_INVALID_PARAMETER;
   }
   buffer = kernel_buffer;
+  // Per UEFI spec, a null token or a token with a null event requests a
+  // blocking read.
+  if (token == nullptr || token->event == nullptr) {
+    const ssize_t bytes_read =
+        bio_read_block(dev, buffer, lba, static_cast<uint>(blocks));
+    const EfiStatus status =
+        (bytes_read < 0 || static_cast<size_t>(bytes_read) != buffer_size)
+            ? EFI_STATUS_DEVICE_ERROR
+            : EFI_STATUS_SUCCESS;
+    if (token != nullptr) {
+      token->transaction_status = status;
+    }
+    return status;
+  }
   if (dev->read_async != nullptr) {
     bio_read_async(dev, buffer, lba * dev->block_size, buffer_size,
                    async_read_callback, token);
