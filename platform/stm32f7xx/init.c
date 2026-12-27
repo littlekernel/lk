@@ -139,22 +139,19 @@ void stm32_rng_init(void) {
         panic("error initializing random number hardware\n");
     }
 
-    /* seed the pseudo random number generator with this */
+    /* seed the random number generator with this */
 #if STM32_SEED_RAND_FROM_HWRNG
-    uint32_t r;
+    uint32_t seed[RAND_SEED_SIZE / sizeof(uint32_t)];
 
-    /* discard he first result */
-    status = HAL_RNG_GenerateRandomNumber(&rng_handle, &r);
-    if (status != HAL_OK) {
-        panic("error getting random number from hardware\n");
+    /* go around to the first word again at the end, to discard the first result */
+    for (size_t i = 0; i <= countof(seed); i++) {
+        status = HAL_RNG_GenerateRandomNumber(&rng_handle, &seed[i % countof(seed)]);
+        if (status != HAL_OK) {
+            panic("error getting random number from hardware\n");
+        }
     }
 
-    status = HAL_RNG_GenerateRandomNumber(&rng_handle, &r);
-    if (status != HAL_OK) {
-        panic("error getting random number from hardware\n");
-    }
-
-    srand(r);
+    rand_add_seed(seed, sizeof(seed));
 #endif
 }
 
@@ -250,8 +247,8 @@ void platform_early_init(void) {
     stm32_unique_id[1] = *REG32(0x1ff0f424);
     stm32_unique_id[2] = *REG32(0x1ff0f428);
 
-    /* seed the random number generator based on this */
-    srand(stm32_unique_id[0] ^ stm32_unique_id[1] ^ stm32_unique_id[2]);
+    /* not secret, but it makes the random numbers of two boards differ */
+    rand_add_entropy(stm32_unique_id, sizeof(stm32_unique_id));
 
     // Start the systick timer
     uint32_t sysclk = HAL_RCC_GetSysClockFreq();

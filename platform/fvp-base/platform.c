@@ -69,6 +69,9 @@ void platform_early_init(void) {
 
     // detect physical memory layout from the device tree
     fdtwalk_setup_memory(fdt, MEMORY_BASE_PHYS, MEMORY_BASE_PHYS, MEMSIZE);
+
+    // seed the random number generator, if the device tree has something for it
+    fdtwalk_setup_rng_seed(fdt);
 }
 
 void platform_init(void) {

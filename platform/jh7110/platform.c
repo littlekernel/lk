@@ -51,6 +51,9 @@ void platform_early_init(void) {
     // detect physical memory layout from the device tree
     fdtwalk_setup_memory(fdt, lk_boot_args[1], MEMORY_BASE_PHYS, MEMSIZE);
 
+    // seed the random number generator, if the device tree has something for it
+    fdtwalk_setup_rng_seed(fdt);
+
     // detect secondary cores to start
     fdtwalk_setup_cpus_riscv(fdt);
 
