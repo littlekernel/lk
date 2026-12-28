@@ -751,6 +751,7 @@ status_t arch_random_seed(ulong *out) {
                 *out = val;
                 return NO_ERROR;
             }
+            arch_spinloop_pause();
         }
     }
     return ERR_NOT_READY;
