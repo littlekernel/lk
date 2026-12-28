@@ -94,6 +94,8 @@ static void check_seed_csr(void) {
         dprintf(INFO, "riscv: hart %u has no access to the zkr seed csr, ignoring it\n",
                 riscv_current_hart());
         clear_feature(RISCV_FEAT_ZKR);
+        // seen by the others no later than this hart being active
+        smp_wmb();
     }
 }
 
