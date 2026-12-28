@@ -63,7 +63,7 @@ static void arm64_enable_cycle_counter(void) {
     arm64_cycle_counter_enabled = true;
 }
 
-// Every cpu that is up has FEAT_RNG
+// Every cpu that is up has FEAT_RNG. Set by cpu 0, cleared by any other that doesn't have it.
 static bool arm64_rng_present;
 
 static bool arm64_cpu_has_rng(void) {
@@ -127,8 +127,12 @@ void arm64_early_init_percpu(void) {
 
     // TODO: read feature bits on cpu 0
     arm64_enable_cycle_counter();
-    if (!arm64_cpu_has_rng()) {
+    if (arch_curr_cpu_num() == 0) {
+        arm64_rng_present = arm64_cpu_has_rng();
+    } else if (!arm64_cpu_has_rng()) {
         arm64_rng_present = false;
+        // seen by the others no later than this cpu being active
+        smp_wmb();
     }
 
     // FIQs stay masked, here and in the spsr arch_enter_uspace() builds for
@@ -141,7 +145,6 @@ void arm64_early_init_percpu(void) {
 // called very early in the main boot sequence on the boot cpu
 void arch_early_init(void) {
     arm64_early_init_percpu();
-    arm64_rng_present = arm64_cpu_has_rng();
 
     // allow the platform a chance to inject some mappings
     platform_init_mmu_mappings();
