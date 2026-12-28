@@ -57,11 +57,3 @@ __END_CDECLS
 #if !defined(ASSEMBLY) && !defined(ARCH_HAS_SPINLOOP_PAUSE)
 static inline void arch_spinloop_pause(void) {}
 #endif
-
-/* Read a word from the cpu's own random number generator. Returns false if the cpu has none, or
- * if it has nothing to give right now. Good enough to seed a cryptographic generator from, which
- * is what lib/libc does with it: use arc4random() rather than calling this. An arch that has one
- * declares its own in arch_ops.h and sets ARCH_HAS_RANDOM_SEED before including this file. */
-#if !defined(ASSEMBLY) && !defined(ARCH_HAS_RANDOM_SEED)
-static inline bool arch_random_seed(ulong *out) { return false; }
-#endif

@@ -6,6 +6,7 @@
  * https://opensource.org/licenses/MIT
  */
 #include <arch/ops.h>
+#include <arch/random.h>
 #include <errno.h>
 #include <kernel/spinlock.h>
 #include <lk/compiler.h>
@@ -145,7 +146,7 @@ static void pool_seed_from_cpu(void) {
 
     ulong differs = 0;
     for (uint i = 0; i < countof(seed); i++) {
-        if (!arch_random_seed(&seed[i])) {
+        if (arch_random_seed(&seed[i]) < 0) {
             return; // no such instruction, or nothing available now
         }
         differs |= seed[i] ^ seed[0];
@@ -162,7 +163,7 @@ static void pool_read(void *buf, size_t len) {
 
     while (len > 0) {
         if (rng.out_avail == 0) {
-            ulong word = 0;
+            ulong word = 0; // stays 0 if the cpu has none to give
             arch_random_seed(&word);
 
             const lk_bigtime_t now = current_time_hires();

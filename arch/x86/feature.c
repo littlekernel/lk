@@ -23,6 +23,7 @@
  */
 #include <arch/x86/feature.h>
 
+#include <arch/random.h>
 #include <arch/x86.h>
 #include <arch/x86/apicid.h>
 #include <arch/x86/clocks.h>
@@ -34,6 +35,7 @@
 #include <lk/bits.h>
 #include <lk/console_cmd.h>
 #include <lk/debug.h>
+#include <lk/err.h>
 #include <lk/trace.h>
 #include <stdlib.h>
 #include <string.h>
@@ -721,29 +723,35 @@ STATIC_COMMAND_END(cpuinfo);
 // RDSEED reads the entropy source and can run dry, RDRAND a generator in the cpu that is seeded
 // from it. Either will do to seed another generator. Some AMD cpus return 0 from the 32 bit form
 // of RDSEED with the carry flag set as if it had worked, so 0 counts as a failure.
-bool arch_random_seed(ulong *out) {
+status_t arch_random_seed(ulong *out) {
     ulong val;
     bool ok;
 
-    if (x86_feature_test(X86_FEATURE_RDSEED)) {
+    const bool has_rdseed = x86_feature_test(X86_FEATURE_RDSEED);
+    const bool has_rdrand = x86_feature_test(X86_FEATURE_RDRAND);
+    if (!has_rdseed && !has_rdrand) {
+        return ERR_NOT_SUPPORTED;
+    }
+
+    if (has_rdseed) {
         for (uint tries = 0; tries < 10; tries++) {
             __asm__ volatile("rdseed %0" : "=r"(val), "=@ccc"(ok)::);
             if (ok && val != 0) {
                 *out = val;
-                return true;
+                return NO_ERROR;
             }
             arch_spinloop_pause();
         }
     }
-    if (x86_feature_test(X86_FEATURE_RDRAND)) {
+    if (has_rdrand) {
         // the number of attempts Intel recommends
         for (uint tries = 0; tries < 10; tries++) {
             __asm__ volatile("rdrand %0" : "=r"(val), "=@ccc"(ok)::);
             if (ok && val != 0) {
                 *out = val;
-                return true;
+                return NO_ERROR;
             }
         }
     }
-    return false;
+    return ERR_NOT_READY;
 }

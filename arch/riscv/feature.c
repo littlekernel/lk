@@ -8,9 +8,11 @@
 #include "arch/riscv/feature.h"
 
 #include <arch/ops.h>
+#include <arch/random.h>
 #include <arch/riscv.h>
 #include <lk/trace.h>
 #include <lk/debug.h>
+#include <lk/err.h>
 #include <string.h>
 #include <stdlib.h>
 #include <ctype.h>
@@ -272,9 +274,9 @@ void riscv_feature_init(void) {
 #define SEED_OPST_ES16  2 // the low 16 bits are entropy
 
 // Zkr
-bool arch_random_seed(ulong *out) {
+status_t arch_random_seed(ulong *out) {
     if (!riscv_feature_test(RISCV_FEAT_ZKR)) {
-        return false;
+        return ERR_NOT_SUPPORTED;
     }
 
     ulong val = 0;
@@ -291,8 +293,8 @@ bool arch_random_seed(ulong *out) {
         bits += 16;
         if (bits == sizeof(ulong) * 8) {
             *out = val;
-            return true;
+            return NO_ERROR;
         }
     }
-    return false;
+    return ERR_NOT_READY;
 }

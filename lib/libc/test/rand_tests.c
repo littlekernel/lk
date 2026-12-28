@@ -6,6 +6,7 @@
  * https://opensource.org/licenses/MIT
  */
 #include <arch/ops.h>
+#include <arch/random.h>
 #include <errno.h>
 #include <kernel/mp.h>
 #include <kernel/thread.h>
@@ -246,7 +247,9 @@ static bool cpu_random_seed_varies(void) {
 
     ulong vals[4];
     for (uint i = 0; i < countof(vals); i++) {
-        if (!arch_random_seed(&vals[i])) {
+        const status_t err = arch_random_seed(&vals[i]);
+        if (err < 0) {
+            ASSERT_TRUE(err == ERR_NOT_SUPPORTED || err == ERR_NOT_READY, "error");
             unittest_printf(" (not available) ");
             return true;
         }
