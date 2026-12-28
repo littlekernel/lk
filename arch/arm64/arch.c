@@ -11,9 +11,11 @@
 #include <arch/arm64/mp.h>
 #include <arch/mp.h>
 #include <arch/ops.h>
+#include <arch/random.h>
 #include <assert.h>
 #include <kernel/thread.h>
 #include <lk/debug.h>
+#include <lk/err.h>
 #include <lk/init.h>
 #include <lk/main.h>
 #include <lk/trace.h>
@@ -68,9 +70,9 @@ static bool arm64_cpu_has_rng(void) {
     return ((ARM64_READ_SYSREG(id_aa64isar0_el1) >> ID_AA64ISAR0_RNDR_SHIFT) & 0xf) != 0;
 }
 
-bool arch_random_seed(ulong *out) {
+status_t arch_random_seed(ulong *out) {
     if (!arm64_rng_present) {
-        return false;
+        return ERR_NOT_SUPPORTED;
     }
 
     for (uint tries = 0; tries < 10; tries++) {
@@ -82,11 +84,11 @@ bool arch_random_seed(ulong *out) {
                          "cset %w1, ne" : "=r"(val), "=r"(ok) :: "cc");
         if (ok) {
             *out = val;
-            return true;
+            return NO_ERROR;
         }
         arch_spinloop_pause();
     }
-    return false;
+    return ERR_NOT_READY;
 }
 
 // initial setup per cpu immediately after entering C code

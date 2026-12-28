@@ -101,10 +101,10 @@ with `rand_add_entropy()`.
 
 ### Adding a cpu instruction
 
-An arch with an instruction for this sets `ARCH_HAS_RANDOM_SEED` in its `arch_ops.h`, before
-including `arch/ops.h`, and implements `bool arch_random_seed(ulong *out)`. It returns false if this
-particular cpu doesn't have it or has nothing to give after a few attempts, and is called with
-interrupts off.
+An arch with an instruction for this adds `ARCH_HAS_RANDOM_SEED=1` to `GLOBAL_DEFINES` in its
+`rules.mk` and implements `status_t arch_random_seed(ulong *out)` from `arch/random.h`. It returns
+`ERR_NOT_SUPPORTED` if this particular cpu doesn't have it and `ERR_NOT_READY` if it has nothing to
+give after a few attempts, and is called with interrupts off.
 
 ## How it works
 

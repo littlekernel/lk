@@ -9,9 +9,8 @@
 
 #ifndef ASSEMBLY
 
-/* before arch/ops.h so it leaves out its own versions of these */
+/* before arch/ops.h so it leaves out its empty arch_spinloop_pause() */
 #define ARCH_HAS_SPINLOOP_PAUSE 1
-#define ARCH_HAS_RANDOM_SEED    1
 #include <arch/ops.h>
 #include <stdbool.h>
 #include <lk/compiler.h>
@@ -62,9 +61,6 @@ static inline bool arch_fiqs_disabled(void) {
 static inline void arch_spinloop_pause(void) {
     __asm__ volatile("yield" ::: "memory");
 }
-
-/* FEAT_RNG */
-bool arch_random_seed(ulong *out);
 
 static inline ulong arch_cycle_count(void) {
     if (!arm64_cycle_counter_enabled) {
