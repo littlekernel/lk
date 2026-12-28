@@ -111,8 +111,9 @@ give after a few attempts, and is called with interrupts off.
 The cryptographic generator is ChaCha20 with fast key erasure. The state is a 256 bit key. A block
 of 64 bytes is generated from it, half of which becomes the next key and the other half output, so
 the state at any time says nothing about earlier output. The nonce is a word from the cpu
-instruction, the time and the cycle count. Entropy is XORed into the key 32 bytes at a time, with a
-block generated after each.
+instruction, the time and the cycle count. It may repeat, as it does when the clock hasn't moved
+since the last block, because every block has a new key. Entropy is XORed into the key 32 bytes at a
+time, with a block generated after each.
 
 `rand()` is xoshiro128++, which has 16 bytes of state and uses only shifts, adds and XORs. It takes a
 seed from the cryptographic generator on first use and again whenever entropy arrives, unless
