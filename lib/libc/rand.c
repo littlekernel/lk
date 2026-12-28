@@ -166,6 +166,8 @@ static void pool_read(void *buf, size_t len) {
             ulong word = 0; // stays 0 if the cpu has none to give
             arch_random_seed(&word);
 
+            // The key is new for every block, so nothing here has to be: it is fine for the clock
+            // not to have moved, or for there to be no cycle counter.
             const lk_bigtime_t now = current_time_hires();
             const uint32_t counter_nonce[4] = {
                 (uint32_t)word,
