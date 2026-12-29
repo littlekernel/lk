@@ -836,21 +836,32 @@ static bool wait_for_tcp_frame(const uint8_t *dst_mac, uint16_t flags, lk_time_t
 static bool rst_on_closed_port(void) {
     BEGIN_TEST;
 
-    netif_t *n = testnetif_get();
-    (void)n;
+    testnetif_get();
     testnetif_configure(NULL);
 
     /* seed the fake peer's mac so the RST doesn't detour through ARP */
     const ipv4_addr_t peer_ip = IPV4(10, 99, 0, 99);
     arp_cache_update(peer_ip, testnetif_peer_mac());
 
-    /* a SYN to a port nothing listens on must draw an RST */
+    /* a SYN to a port nothing listens on must draw an RST, which acks the SYN: that is how a
+     * peer in SYN_SENT knows the RST is meant for it */
     struct inject_frame f;
+    struct inject_frame rst;
     build_tcp_frame(&f, peer_ip, 4321, TCP_TEST_PORT_BASE + 99, 0x02 /* SYN */, 1000);
     ASSERT_EQ(NO_ERROR, testnetif_inject(&f, sizeof(f)), "");
 
-    EXPECT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x04 /* RST */, 2000, NULL),
+    ASSERT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x14 /* RST|ACK */, 2000, &rst),
                 "a RST should have been transmitted");
+    EXPECT_EQ(0U, ntohl(rst.tcp.seq_num), "");
+    EXPECT_EQ(1001U, ntohl(rst.tcp.ack_num), "the SYN takes up a sequence");
+
+    /* a segment with an ACK says which sequence the peer expects */
+    build_tcp_frame_ack(&f, peer_ip, 4321, TCP_TEST_PORT_BASE + 99, 0x10 /* ACK */, 1000, 77);
+    ASSERT_EQ(NO_ERROR, testnetif_inject(&f, sizeof(f)), "");
+
+    ASSERT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x04 /* RST */, 2000, &rst),
+                "a RST should have been transmitted");
+    EXPECT_EQ(77U, ntohl(rst.tcp.seq_num), "");
 
     END_TEST;
 }

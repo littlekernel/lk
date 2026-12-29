@@ -928,9 +928,18 @@ send_reset:
     }
 
     LTRACEF("SEND RST\n");
-    if (!(packet_flags & PKT_RST)) {
+    if (packet_flags & PKT_RST) {
+        /* never answer a reset with another */
+    } else if (packet_flags & PKT_ACK) {
+        /* the sequence they expect from us next */
         tcp_send(src_ip, header->source_port, dst_ip, header->dest_port,
                  NULL, 0, PKT_RST, NULL, 0, 0, header->ack_num, 0);
+    } else {
+        /* nothing says what they expect, so ack all of the segment instead (RFC 9293 3.10.7.1) */
+        const uint32_t seg_len = data_len + ((packet_flags & PKT_SYN) ? 1 : 0) +
+                                 ((packet_flags & PKT_FIN) ? 1 : 0);
+        tcp_send(src_ip, header->source_port, dst_ip, header->dest_port,
+                 NULL, 0, PKT_RST | PKT_ACK, NULL, 0, header->seq_num + seg_len, 0, 0);
     }
     return false;
 }
