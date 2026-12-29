@@ -1167,6 +1167,53 @@ static bool repeated_syn(void) {
     END_TEST;
 }
 
+/* A new connection from the ports of one in TIME_WAIT. The SYN is answered with an ack of the old
+ * connection, the peer resets that, and its next SYN gets through. */
+static bool syn_in_time_wait(void) {
+    BEGIN_TEST;
+
+    const uint16_t port = TCP_TEST_PORT_BASE + 21;
+    const uint16_t peer_port = 4402;
+    tcp_socket_t *listener = NULL;
+    ASSERT_EQ(NO_ERROR, tcp_open_listen(&listener, port), "");
+    tcp_socket_t *conn = NULL;
+    uint32_t iss = 0;
+    ASSERT_TRUE(peer_connect(listener, peer_port, port, 9000, &conn, &iss), "");
+
+    /* we close first, which leaves us in TIME_WAIT */
+    EXPECT_EQ(NO_ERROR, tcp_close(conn), "");
+    ASSERT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x11 /* FIN|ACK */, 5000, NULL), "");
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x11 /* FIN|ACK */, 9001, iss + 2), "");
+    ASSERT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x10 /* ACK */, 5000, NULL), "");
+
+    peer_start();
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x02 /* SYN */, 500000, 0), "");
+    struct inject_frame f;
+    bool ok = wait_for_tcp_frame(testnetif_peer_mac(), 0x10 /* ACK */, 2000, &f);
+    EXPECT_TRUE(ok, "the SYN should draw an ack");
+    if (ok) {
+        EXPECT_EQ(iss + 2, ntohl(f.tcp.seq_num), "");
+        EXPECT_EQ(9002U, ntohl(f.tcp.ack_num), "");
+    }
+
+    /* what a peer in SYN_SENT makes of that ack */
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x04 /* RST */, 9002, 0), "");
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x02 /* SYN */, 500000, 0), "");
+    ok = wait_for_tcp_frame(testnetif_peer_mac(), 0x12 /* SYN|ACK */, 2000, &f);
+    EXPECT_TRUE(ok, "the listener should get the second SYN");
+    if (ok) {
+        EXPECT_EQ(500001U, ntohl(f.tcp.ack_num), "");
+        EXPECT_EQ(NO_ERROR, tcp_accept_timeout(listener, &conn, 5000), "");
+        EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x04 /* RST */, 500001, 0), "");
+        EXPECT_EQ(NO_ERROR, tcp_close(conn), "");
+    }
+
+    EXPECT_EQ(NO_ERROR, tcp_close(listener), "");
+    testnetif_configure(NULL);
+
+    END_TEST;
+}
+
 static bool ipv4_input_validation(void) {
     BEGIN_TEST;
 
@@ -1253,5 +1300,6 @@ RUN_TEST(connect_then_remote_close)
 RUN_TEST(rst_sequence_check)
 RUN_TEST(rst_in_syn_sent)
 RUN_TEST(repeated_syn)
+RUN_TEST(syn_in_time_wait)
 RUN_TEST(ipv4_input_validation)
 END_TEST_CASE(tcp_tests)

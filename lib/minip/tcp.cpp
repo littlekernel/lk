@@ -469,9 +469,10 @@ static void remove_socket_from_list(tcp_socket_t *s) {
  * skipping any port a listed socket already uses (a collision with a
  * listener would make loopback connections match their own mirrored
  * 4-tuple). That goes for the remote port too: the accepted end of a
- * loopback connection stays in TIME_WAIT after ours is gone, and swallows
- * the SYN of a new connection from the same port. Every search starts at a
- * new random port, so that seeing one port does not give away the next.
+ * loopback connection stays in TIME_WAIT after ours is gone, and a new
+ * connection from the same port only gets past it with its second SYN, a
+ * retransmit timeout later. Every search starts at a new random port, so
+ * that seeing one port does not give away the next.
  * Returns 0 if the whole range is somehow in use.
  *
  * Called with the list lock held. The caller lists the socket before
@@ -920,6 +921,11 @@ fin_wait_2:
             if (packet_flags & PKT_FIN) {
                 send_ack(s);
                 tcp_timer_set(s, &s->time_wait_timer, &handle_time_wait_timeout, TIME_WAIT_TIMEOUT);
+            } else if (packet_flags & PKT_SYN) {
+                /* A new connection from the same port. Ack the old one: the peer
+                 * answers that with a reset, which ends the wait, and its next
+                 * SYN finds the listener. */
+                send_ack(s);
             }
             break;
     }
