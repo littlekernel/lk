@@ -1136,8 +1136,12 @@ static bool rst_in_syn_sent(void) {
             }
         }
 
-        /* sooner than the SYN would time out */
-        ASSERT_EQ(NO_ERROR, thread_join(t, NULL, ok ? 10000 : INFINITE_TIME), "");
+        /* sooner than the SYN would time out; if not, wait for that, as the thread uses res */
+        status_t joined = thread_join(t, NULL, ok ? 10000 : INFINITE_TIME);
+        if (joined != NO_ERROR) {
+            thread_join(t, NULL, INFINITE_TIME);
+        }
+        ASSERT_EQ(NO_ERROR, joined, "");
         if (refuse) {
             EXPECT_EQ(ERR_CHANNEL_CLOSED, res.err, "refused");
         } else {
