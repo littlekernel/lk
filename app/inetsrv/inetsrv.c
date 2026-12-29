@@ -51,7 +51,7 @@ static int chargen_worker(void *socket) {
     t = current_time() - t;
 
     TRACEF("chargen worker exiting, wrote %llu bytes in %u msecs (%llu bytes/sec)\n",
-           count, (uint32_t)t, count * 1000 / t);
+           count, (uint32_t)t, count * 1000 / MAX(t, 1U));
     free(buf);
     tcp_close(s);
 
@@ -108,7 +108,7 @@ static int discard_worker(void *socket) {
     t = current_time() - t;
 
     TRACEF("discard worker exiting, read %llu bytes in %u msecs (%llu bytes/sec), crc32 0x%x\n",
-           count, (uint32_t)t, count * 1000 / t, crc);
+           count, (uint32_t)t, count * 1000 / MAX(t, 1U), crc);
     tcp_close(s);
 
     free(buf);
