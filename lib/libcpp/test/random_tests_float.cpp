@@ -5,9 +5,10 @@
 // license that can be found in the LICENSE file or at
 // https://opensource.org/licenses/MIT
 
-// Tests for the parts of lib/libcpp's <random> that need floating point.
+// Tests for the parts of lib/libcpp's <random> that need floating point. They are too
+// much code for a small flash.
 
-#if !WITH_NO_FP
+#if !WITH_NO_FP && !LK_EMBEDDED
 
 #include <lib/unittest.h>
 #include <random>
@@ -122,4 +123,4 @@ END_TEST_CASE(libcpp_random_float_tests)
 
 } // namespace
 
-#endif // !WITH_NO_FP
+#endif // !WITH_NO_FP && !LK_EMBEDDED

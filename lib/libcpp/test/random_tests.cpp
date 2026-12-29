@@ -106,6 +106,9 @@ static_assert(mt_output<MtShift1>(5489, 7) == 0x13908c2);
 static_assert(mt_output<MtShift4>(5489, 0) == 0xaf25fa5e);
 static_assert(mt_output<MtShift4>(5489, 7) == 0x6c07cec3);
 
+// The rest runs on the target, and is too much code for a small flash.
+#if !LK_EMBEDDED
+
 // The standard specifies the 10000th output of a default constructed engine.
 template <typename Engine>
 typename Engine::result_type output_10000() {
@@ -251,5 +254,7 @@ RUN_TEST(random_device_varies)
 RUN_TEST(shuffle_permutes)
 RUN_TEST(cstdlib_rand)
 END_TEST_CASE(libcpp_random_tests)
+
+#endif // !LK_EMBEDDED
 
 } // namespace
