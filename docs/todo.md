@@ -193,7 +193,11 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 - socket-style udp receive (udp_listen is callback-only; dup check / insert race)
 - tx checksum offload (rx flags exist; tcp.cpp has `|| true`)
 - per-interface dhcp vs static hook (netif_registration_callback "TODO: make this overridable")
-- the three open TCP correctness gaps from the rework plan
+- tcp: data in FIN_WAIT_1/2 is dropped, and the FIN taken without a look at its sequence
+- tcp: data on the ack that ends a passive handshake is dropped, and comes with the peer's retransmit
+- tcp: no SACK; simultaneous open is reset; a SYN on an established connection gets no challenge ack
+- tcp: challenge acks are not rate limited; nothing limits how long a peer with a closed window can keep a socket that was closed
+- run-tcp-stress.py is x86 only and not in CI
 - ipv6 [#289]
 
 ## Build system
@@ -239,6 +243,7 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 
 ## Recently landed
 
+- ~~tcp server fixes: checked resets, repeated SYNs, SYN in TIME_WAIT [#580], accept queue, window probes, keepalives answered; run-tcp-stress.py with the host's TCP as the client; e1000 ring and virtio-net checksum fixes it turned up~~
 - ~~Fail the link when the image outgrows its ROM: `ROMSIZE` check in `arch/arm/system-twosegment.ld` and `arch/riscv/linker-twosegment.ld`~~
 - ~~rand() replaced: xoshiro128++ seeded from a ChaCha20 generator (arc4random, getentropy), entropy from RDSEED/RDRAND, FEAT_RNG, Zkr, device tree, virtio-rng; C++ `<random>` subset, rust lk::rand (docs/random.md)~~
 - ~~lib/gfx builds only the formats its display drivers name in GFX_FORMATS (every one with tests); one format skips the dispatch and is ~5KB instead of ~13KB on arm64~~
