@@ -2393,7 +2393,7 @@ status_t tcp_close(tcp_socket_t *socket) {
     LTRACEF("socket %p, state %d (%s), ref %d\n", s, s->state, tcp_state_to_string(s->state),
             s->ref.load(std::memory_order_relaxed));
 
-    status_t err;
+    status_t err = NO_ERROR;
     switch (s->state) {
         case STATE_CLOSED:
         case STATE_LISTEN:
@@ -2436,7 +2436,7 @@ status_t tcp_close(tcp_socket_t *socket) {
         case STATE_LAST_ACK:
             /* these states are all post tcp_close(), so it's invalid to call it here */
             err = ERR_CHANNEL_CLOSED;
-            goto out;
+            break;
         case STATE_SYN_RCVD: /* belongs to the listener, nobody else has seen it yet */
         default:
             PANIC_UNIMPLEMENTED;
@@ -2447,9 +2447,6 @@ status_t tcp_close(tcp_socket_t *socket) {
 
     mutex_release(&s->lock);
 
-    err = NO_ERROR;
-
-out:
     /* if this was the last ref, it should destroy the socket */
     dec_socket_ref(s);
 

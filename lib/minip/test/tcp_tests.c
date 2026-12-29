@@ -1219,6 +1219,35 @@ static bool syn_in_time_wait(void) {
     END_TEST;
 }
 
+/* Closing a socket again while the first close is still under way is refused, and does not get in
+ * the way of that one. */
+static bool close_twice(void) {
+    BEGIN_TEST;
+
+    const uint16_t port = TCP_TEST_PORT_BASE + 26;
+    const uint16_t peer_port = 4404;
+    tcp_socket_t *listener = NULL;
+    ASSERT_EQ(NO_ERROR, tcp_open_listen(&listener, port), "");
+    tcp_socket_t *conn = NULL;
+    uint32_t iss = 0;
+    ASSERT_TRUE(peer_connect(listener, peer_port, port, 600, &conn, &iss), "");
+
+    tcp_socket_ref(conn);
+    EXPECT_EQ(NO_ERROR, tcp_close(conn), "");
+    EXPECT_EQ(ERR_CHANNEL_CLOSED, tcp_close(conn), "");
+    tcp_socket_unref(conn);
+
+    /* the peer closes as well, and gets its ack */
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x11 /* FIN|ACK */, 601, iss + 2), "");
+    EXPECT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x10 /* ACK */, 2000, NULL), "");
+
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x04 /* RST */, 602, 0), "");
+    EXPECT_EQ(NO_ERROR, tcp_close(listener), "");
+    testnetif_configure(NULL);
+
+    END_TEST;
+}
+
 /* Connections queue up while nobody accepts them, and are handed out in order. */
 static bool accept_backlog(void) {
     BEGIN_TEST;
@@ -1452,6 +1481,7 @@ RUN_TEST(rst_sequence_check)
 RUN_TEST(rst_in_syn_sent)
 RUN_TEST(repeated_syn)
 RUN_TEST(syn_in_time_wait)
+RUN_TEST(close_twice)
 RUN_TEST(accept_backlog)
 RUN_TEST(accept_after_handshake)
 RUN_TEST(accept_queue_full)
