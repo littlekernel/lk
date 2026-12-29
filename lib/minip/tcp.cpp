@@ -76,6 +76,7 @@ typedef struct tcp_socket {
     std::atomic<int> ref;
 
     tcp_state_t state;
+    bool closed; // tcp_close() was called: nobody but the stack owns the socket any more
     ipv4_addr_t local_ip;
     ipv4_addr_t remote_ip;
     uint16_t local_port;
@@ -1903,6 +1904,9 @@ static void handle_retransmit_timeout(void *_s) {
                 tcp_timer_set(s, &s->retransmit_timer, &handle_retransmit_timeout, s->rto);
             }
             break;
+        case STATE_CLOSED:
+            /* closed while we were waiting for the lock */
+            break;
         default:
             /* any answer to a window probe starts this over, so a window may stay closed for as
              * long as the peer likes (RFC 9293 3.8.6.1) */
@@ -2000,10 +2004,10 @@ static void tcp_remote_close(tcp_socket_t *s) {
 }
 
 /* Tear a connection down from the stack side, for a reset or a peer that
- * has stopped answering. States past tcp_close() have no owner left to
- * come back and free the socket, so they also give up their list entry and
- * the reference that came with it. The same goes for a handshake that has
- * yet to be accepted, unless its listener is closing and sees to it.
+ * has stopped answering. After tcp_close() there is no owner left to come
+ * back and free the socket, so it also gives up its list entry and the
+ * reference that came with it. The same goes for a handshake that has yet
+ * to be accepted, unless its listener is closing and sees to it.
  */
 static void tcp_abort(tcp_socket_t *s) {
     DEBUG_ASSERT(is_mutex_held(&s->lock));
@@ -2011,22 +2015,7 @@ static void tcp_abort(tcp_socket_t *s) {
     if (s->state == STATE_CLOSED || s->state == STATE_LISTEN)
         return;
 
-    bool unowned;
-    switch (s->state) {
-        case STATE_FIN_WAIT_1:
-        case STATE_FIN_WAIT_2:
-        case STATE_CLOSING:
-        case STATE_LAST_ACK:
-        case STATE_TIME_WAIT:
-            unowned = true;
-            break;
-        case STATE_SYN_RCVD:
-            unowned = accept_queue_remove(s);
-            break;
-        default:
-            unowned = false;
-            break;
-    }
+    const bool unowned = s->closed || (s->state == STATE_SYN_RCVD && accept_queue_remove(s));
 
     tcp_remote_close(s);
 
@@ -2435,7 +2424,15 @@ status_t tcp_close(tcp_socket_t *socket) {
     LTRACEF("socket %p, state %d (%s), ref %d\n", s, s->state, tcp_state_to_string(s->state),
             s->ref.load(std::memory_order_relaxed));
 
-    status_t err = NO_ERROR;
+    if (s->closed) {
+        /* the state does not tell: a peer that resets the connection leaves it in CLOSED as well,
+         * with the socket still to be closed by its owner */
+        mutex_release(&s->lock);
+        dec_socket_ref(s);
+        return ERR_CHANNEL_CLOSED;
+    }
+    s->closed = true;
+
     switch (s->state) {
         case STATE_CLOSED:
         case STATE_LISTEN:
@@ -2470,17 +2467,9 @@ status_t tcp_close(tcp_socket_t *socket) {
             s->fin_pending = true;
             tcp_write_pending_data(s);
             break;
-        case STATE_SYN_SENT:
-        case STATE_FIN_WAIT_1:
-        case STATE_FIN_WAIT_2:
-        case STATE_CLOSING:
-        case STATE_TIME_WAIT:
-        case STATE_LAST_ACK:
-            /* these states are all post tcp_close(), so it's invalid to call it here */
-            err = ERR_CHANNEL_CLOSED;
-            break;
-        case STATE_SYN_RCVD: /* belongs to the listener, nobody else has seen it yet */
         default:
+            /* The rest come after tcp_close(), or before anyone has the socket: SYN_SENT inside of
+             * tcp_connect(), SYN_RCVD in the queue of a listener. */
             PANIC_UNIMPLEMENTED;
     }
 
@@ -2492,7 +2481,7 @@ status_t tcp_close(tcp_socket_t *socket) {
     /* if this was the last ref, it should destroy the socket */
     dec_socket_ref(s);
 
-    return err;
+    return NO_ERROR;
 }
 
 void tcp_socket_ref(tcp_socket_t *socket) {

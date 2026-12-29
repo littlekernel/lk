@@ -1225,8 +1225,7 @@ static bool syn_in_time_wait(void) {
     END_TEST;
 }
 
-/* Closing a socket again while the first close is still under way is refused, and does not get in
- * the way of that one. */
+/* Closing a socket again is refused, whether the first close is still under way or done with. */
 static bool close_twice(void) {
     BEGIN_TEST;
 
@@ -1241,14 +1240,32 @@ static bool close_twice(void) {
     tcp_socket_ref(conn);
     EXPECT_EQ(NO_ERROR, tcp_close(conn), "");
     EXPECT_EQ(ERR_CHANNEL_CLOSED, tcp_close(conn), "");
-    tcp_socket_unref(conn);
 
     /* the peer closes as well, and gets its ack */
     EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x11 /* FIN|ACK */, 601, iss + 2), "");
     EXPECT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x10 /* ACK */, 2000, NULL), "");
 
+    /* ends the TIME_WAIT; after the answer to the second segment the connection is gone */
     EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x04 /* RST */, 602, 0), "");
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x10 /* ACK */, 602, 99), "");
+    EXPECT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x04 /* RST */, 2000, NULL), "");
+    EXPECT_EQ(ERR_CHANNEL_CLOSED, tcp_close(conn), "closed, and over");
+    tcp_socket_unref(conn);
+
+    /* one that the peer has reset is still ours to close, once */
+    ASSERT_TRUE(peer_connect(listener, peer_port, port, 600, &conn, &iss), "");
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x04 /* RST */, 601, 0), "");
+    uint8_t b;
+    EXPECT_EQ(ERR_CHANNEL_CLOSED, tcp_read(conn, &b, 1), "");
+    tcp_socket_ref(conn);
+    EXPECT_EQ(NO_ERROR, tcp_close(conn), "");
+    EXPECT_EQ(ERR_CHANNEL_CLOSED, tcp_close(conn), "");
+    tcp_socket_unref(conn);
+
+    tcp_socket_ref(listener);
     EXPECT_EQ(NO_ERROR, tcp_close(listener), "");
+    EXPECT_EQ(ERR_CHANNEL_CLOSED, tcp_close(listener), "");
+    tcp_socket_unref(listener);
     testnetif_configure(NULL);
 
     END_TEST;
