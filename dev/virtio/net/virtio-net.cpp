@@ -431,8 +431,10 @@ enum handler_return virtio_net_irq_driver_callback(virtio_device *dev, uint ring
             continue;
         }
 
-        /* signal checksum offload to the stack if the device validated it */
-        if (hdr->flags & VIRTIO_NET_HDR_F_DATA_VALID) {
+        /* Tell the stack not to check the checksum if the device validated it, or if it says that
+         * it is only partly there: the frame then comes from the host itself, never having been
+         * on a wire. Taking those is part of negotiating GUEST_CSUM. */
+        if (hdr->flags & (VIRTIO_NET_HDR_F_DATA_VALID | VIRTIO_NET_HDR_F_NEEDS_CSUM)) {
             p->flags |= PKTBUF_FLAG_CKSUM_TCP_GOOD | PKTBUF_FLAG_CKSUM_UDP_GOOD;
         }
 
