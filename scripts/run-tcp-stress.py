@@ -427,6 +427,53 @@ def lossy_clients(c):
     in_parallel(6, client)
 
 
+def window_update_lost(c):
+    """the window of a client closes, and the segment that opens it again gets lost"""
+    s = socket.socket()
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8192)
+    s.settimeout(20)
+    s.connect((GUEST, 19))
+    waits = []
+    for _ in range(3 * c.scale):
+        time.sleep(.5)      # the window fills up
+        sh(f'tc qdisc add dev {IF} root netem loss 100%')
+        try:
+            s.setblocking(False)
+            try:
+                while s.recv(65536):
+                    pass
+            except BlockingIOError:
+                pass
+            time.sleep(.1)
+        finally:
+            sh(f'tc qdisc del dev {IF} root')
+        s.settimeout(20)
+        start = time.time()
+        if not s.recv(1):
+            raise Fail('eof')
+        waits.append(f'{time.time() - start:.1f}')
+    s.close()
+    return f'went on after {" ".join(waits)} s'
+
+
+def closed_window(c):
+    """the guest closes a connection whose client has stopped reading; no data may be lost"""
+    s = socket.socket()
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    s.settimeout(30)
+    s.connect((GUEST, 7))
+    data = os.urandom(12000)
+    s.sendall(data)
+    s.shutdown(socket.SHUT_WR)
+    time.sleep(16)          # longer than it takes to give up on a peer that is gone
+    got = b''
+    while d := s.recv(65536):
+        got += d
+    s.close()
+    if got != data:
+        raise Fail(f'{len(got)} of {len(data)} bytes came back')
+
+
 def keepalive(c):
     """an idle client that checks on the guest, and gives up if it does not answer"""
     s = connect(7)
@@ -576,7 +623,7 @@ def syn_flood(c):
 GROUPS = [
     (refused, sequential, raw_handshakes), (open_close,), (concurrent_clients, half_close),
     (resets,), (chargen, discard), (slow_reader,), (loss_to_guest,), (loss_from_guest,),
-    (keepalive,), (slow_handshake, time_wait_reuse),
+    (window_update_lost, keepalive), (closed_window,), (slow_handshake, time_wait_reuse),
     (forged_resets,), (odd_segments,), (syn_flood,),
 ]
 SCENARIOS = {f.__name__: f for group in GROUPS for f in group}

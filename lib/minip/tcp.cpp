@@ -105,6 +105,7 @@ typedef struct tcp_socket {
     event_t  tx_event;
     net_timer_t retransmit_timer;
     int      retransmit_count; // consecutive retransmits with no ack in between
+    bool     persist;        // the timer is to probe their closed window, nothing is in flight
     uint32_t dupack_count;   // consecutive duplicate acks from the peer
 
     /* congestion control (RFC 5681, with NewReno's recovery from 6582) */
@@ -405,8 +406,9 @@ static void dump_socket(tcp_socket_t *s) {
     printf("\trto: %u ms (srtt %u rttvar %u%s), retransmits %d, dupacks %u\n",
            s->rto, s->srtt, s->rttvar, s->rtt_valid ? "" : ", unmeasured",
            s->retransmit_count, s->dupack_count);
-    printf("\tcwnd: %u (+%u) ssthresh %u%s\n",
-           s->cwnd, s->cwnd_extra, s->ssthresh, s->in_recovery ? ", recovering" : "");
+    printf("\tcwnd: %u (+%u) ssthresh %u%s%s\n",
+           s->cwnd, s->cwnd_extra, s->ssthresh, s->in_recovery ? ", recovering" : "",
+           s->persist ? ", probing a closed window" : "");
     printf("\tcounters: retransmit %u fast %u dupack %u\n",
            s->stat_retransmits, s->stat_fast_retransmits, s->stat_dupacks);
     if (s->fin_pending) {
@@ -1588,10 +1590,20 @@ static void handle_ack(tcp_socket_t *s, uint32_t sequence, uint32_t win_size, bo
          * acks anything again. Only ever move the right edge forward, so
          * an old segment arriving late cannot pull it back.
          */
+        const bool idle = s->tx_highest_seq == s->tx_win_low;
+        if (idle && sequence == s->tx_win_low) {
+            /* the answer to a window probe, say: they are still there */
+            s->retransmit_count = 0;
+        }
+
         bool window_opened = false;
         if (sequence == s->tx_win_low && SEQUENCE_GT(sequence + win_size, s->tx_win_high)) {
             s->tx_win_high = sequence + win_size;
             window_opened = true;
+            if (idle) {
+                /* the probes backed this off, which says nothing about the path */
+                tcp_update_rto(s);
+            }
         }
 
         /* They're acking stuff we've already received an ack for. An
@@ -1776,10 +1788,14 @@ static ssize_t tcp_write_pending_data(tcp_socket_t *s) {
     }
     s->tx_highest_seq = next;
 
-    /* keep the retransmit timer running while anything is still owed */
-    if (sent > 0 || (s->fin_pending && !s->fin_sent)) {
+    /* Keep the timer running while anything is still owed. With data waiting and nothing in
+     * flight there is no ack to come that would get us going again, so the timer is to ask for
+     * one. Writing more in the meantime does not put that off. */
+    const bool stuck = next == s->tx_win_low && next != tx_data_top(s);
+    if (stuck ? !s->persist : (sent > 0 || (s->fin_pending && !s->fin_sent))) {
         tcp_timer_set(s, &s->retransmit_timer, &handle_retransmit_timeout, s->rto);
     }
+    s->persist = stuck;
 
     return sent;
 }
@@ -1849,6 +1865,15 @@ static void tcp_fast_retransmit(tcp_socket_t *s) {
     }
 }
 
+/* Ask the peer for its window: a segment from before it, without data, has to
+ * be answered with an ack.
+ */
+static void tcp_send_window_probe(tcp_socket_t *s) {
+    DEBUG_ASSERT(is_mutex_held(&s->lock));
+
+    tcp_socket_send(s, NULL, 0, PKT_ACK, NULL, 0, s->tx_win_low - 1);
+}
+
 static void handle_retransmit_timeout(void *_s) {
     tcp_socket_t *s = (tcp_socket_t *)_s;
 
@@ -1879,14 +1904,25 @@ static void handle_retransmit_timeout(void *_s) {
             }
             break;
         default:
-            tcp_cwnd_timeout(s);
-
+            /* any answer to a window probe starts this over, so a window may stay closed for as
+             * long as the peer likes (RFC 9293 3.8.6.1) */
             if (++s->retransmit_count >= TCP_MAX_RETRANSMITS) {
                 /* the peer has stopped answering entirely */
                 LTRACEF("s %p, giving up after %d retransmits\n", s, s->retransmit_count);
                 tcp_abort(s);
                 break;
             }
+
+            if (s->persist) {
+                /* try to send first, in case it was a lack of pktbufs that got us here */
+                if (tcp_write_pending_data(s) == 0) {
+                    tcp_send_window_probe(s);
+                    tcp_timer_set(s, &s->retransmit_timer, &handle_retransmit_timeout, s->rto);
+                }
+                break;
+            }
+
+            tcp_cwnd_timeout(s);
 
             if (tcp_retransmit(s) > 0) {
                 s->stat_retransmits++;

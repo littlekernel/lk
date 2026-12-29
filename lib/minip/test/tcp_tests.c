@@ -765,8 +765,9 @@ struct inject_frame {
     tcp_header_inject_t tcp;
 } __PACKED;
 
-static void build_tcp_frame_ack(struct inject_frame *f, ipv4_addr_t src_ip, uint16_t src_port,
-                                uint16_t dst_port, uint16_t flags, uint32_t seq, uint32_t ack) {
+static void build_tcp_frame_win(struct inject_frame *f, ipv4_addr_t src_ip, uint16_t src_port,
+                                uint16_t dst_port, uint16_t flags, uint32_t seq, uint32_t ack,
+                                uint16_t win) {
     netif_t *n = testnetif_get();
 
     memset(f, 0, sizeof(*f));
@@ -788,7 +789,7 @@ static void build_tcp_frame_ack(struct inject_frame *f, ipv4_addr_t src_ip, uint
     f->tcp.seq_num = htonl(seq);
     f->tcp.ack_num = htonl(ack);
     f->tcp.length_flags = htons((uint16_t)((sizeof(f->tcp) / 4) << 12 | flags));
-    f->tcp.win_size = htons(4096);
+    f->tcp.win_size = htons(win);
 
     ipv4_pseudo_header_t pheader = {
         .source_addr = f->ip.src_addr,
@@ -798,6 +799,11 @@ static void build_tcp_frame_ack(struct inject_frame *f, ipv4_addr_t src_ip, uint
         .tcp_length = htons(sizeof(f->tcp)),
     };
     f->tcp.checksum = cksum_pheader(&pheader, &f->tcp, sizeof(f->tcp));
+}
+
+static void build_tcp_frame_ack(struct inject_frame *f, ipv4_addr_t src_ip, uint16_t src_port,
+                                uint16_t dst_port, uint16_t flags, uint32_t seq, uint32_t ack) {
+    build_tcp_frame_win(f, src_ip, src_port, dst_port, flags, seq, ack, 4096);
 }
 
 static void build_tcp_frame(struct inject_frame *f, ipv4_addr_t src_ip, uint16_t src_port,
@@ -1248,6 +1254,59 @@ static bool close_twice(void) {
     END_TEST;
 }
 
+/* The peer closes its window with data of ours still waiting. We have to keep asking, as the
+ * segment that opens it again can get lost, and not give up as long as there are answers. */
+static bool zero_window_probe(void) {
+    BEGIN_TEST;
+
+    const uint16_t port = TCP_TEST_PORT_BASE + 27;
+    const uint16_t peer_port = 4405;
+    tcp_socket_t *listener = NULL;
+    ASSERT_EQ(NO_ERROR, tcp_open_listen(&listener, port), "");
+    tcp_socket_t *conn = NULL;
+    uint32_t iss = 0;
+    ASSERT_TRUE(peer_connect(listener, peer_port, port, 700, &conn, &iss), "");
+
+    /* one byte arrives, and is acked with a closed window */
+    uint8_t b = 0;
+    EXPECT_EQ(1, tcp_write(conn, &b, 1), "");
+    ASSERT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x18 /* PSH|ACK */, 2000, NULL), "");
+    struct inject_frame f;
+    build_tcp_frame_win(&f, IPV4(10, 99, 0, 99), peer_port, port, 0x10 /* ACK */, 701, iss + 2, 0);
+    EXPECT_EQ(NO_ERROR, testnetif_inject(&f, sizeof(f)), "");
+
+    /* a segment that always gets an answer: the window is closed once that is here */
+    EXPECT_EQ(NO_ERROR, peer_send(1, port, 0x10 /* ACK */, 0, 1), "");
+    ASSERT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x04 /* RST */, 2000, NULL), "");
+
+    peer_start();
+    EXPECT_EQ(1, tcp_write(conn, &b, 1), "");
+    for (uint i = 0; i < 2; i++) {
+        struct inject_frame probe;
+        bool ok = wait_for_tcp_frame(testnetif_peer_mac(), 0x10 /* ACK */, 3000, &probe);
+        EXPECT_TRUE(ok, "no probe");
+        if (ok) {
+            EXPECT_EQ(iss + 1, ntohl(probe.tcp.seq_num), "before the window, to draw an ack");
+        }
+        EXPECT_EQ(0U, count_tcp_frames(testnetif_peer_mac(), 0x18 /* PSH|ACK */, NULL), "");
+        peer_start();
+        EXPECT_EQ(NO_ERROR, testnetif_inject(&f, sizeof(f)), "still closed");
+    }
+
+    /* open it again */
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x10 /* ACK */, 701, iss + 2), "");
+    struct inject_frame data;
+    ASSERT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x18 /* PSH|ACK */, 2000, &data), "");
+    EXPECT_EQ(iss + 2, ntohl(data.tcp.seq_num), "");
+
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x04 /* RST */, 701, 0), "");
+    EXPECT_EQ(NO_ERROR, tcp_close(conn), "");
+    EXPECT_EQ(NO_ERROR, tcp_close(listener), "");
+    testnetif_configure(NULL);
+
+    END_TEST;
+}
+
 /* Keepalives and window probes are empty segments just before what we expect next. The peer takes
  * the connection for dead if they are not answered. */
 static bool answer_probe(void) {
@@ -1515,6 +1574,7 @@ RUN_TEST(rst_in_syn_sent)
 RUN_TEST(repeated_syn)
 RUN_TEST(syn_in_time_wait)
 RUN_TEST(close_twice)
+RUN_TEST(zero_window_probe)
 RUN_TEST(answer_probe)
 RUN_TEST(accept_backlog)
 RUN_TEST(accept_after_handshake)
