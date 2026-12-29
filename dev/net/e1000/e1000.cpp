@@ -703,8 +703,11 @@ status_t e1000::init_device(pci_location_t loc, const e1000_id_features *id) {
     // hexdump(rxring_, rxring_len * sizeof(rdesc));
 
     // start receiver
-    // enable RX, unicast permiscuous, multicast permiscuous, broadcast accept, BSIZE 2048
-    write_reg(e1000_reg::RCTL, (1 << 1) | (1 << 3) | (1 << 4) | (1 << 15) | (0 << 16));
+    // enable RX, unicast permiscuous, multicast permiscuous, broadcast accept, BSIZE 2048,
+    // strip the CRC. Nothing looks at the CRC, and qemu's e1000e spends a second descriptor on
+    // it: that halves the ring, and a frame that gets the last free one has no EOP.
+    write_reg(e1000_reg::RCTL,
+              (1 << 1) | (1 << 3) | (1 << 4) | (1 << 15) | (0 << 16) | (1 << 26));
 
     // unmask receive irq
     auto ims = read_reg(e1000_reg::IMS);
