@@ -1608,6 +1608,14 @@ static bool accept_after_handshake(void) {
     ASSERT_EQ(NO_ERROR, tcp_open_listen(&listener, port), "");
     tcp_socket_t *conn = NULL;
 
+    /* an answer to a SYN that nobody sent is no connection */
+    peer_start();
+    struct inject_frame rst;
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x12 /* SYN|ACK */, 100, 77), "");
+    EXPECT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x04 /* RST */, 2000, &rst), "");
+    EXPECT_EQ(77U, ntohl(rst.tcp.seq_num), "");
+    EXPECT_EQ(0U, count_tcp_frames(testnetif_peer_mac(), 0x12 /* SYN|ACK */, NULL), "");
+
     /* one that the peer calls off never shows up */
     peer_start();
     struct inject_frame synack;

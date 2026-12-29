@@ -834,8 +834,9 @@ bool tcp_input(netif_t *netif, pktbuf_t *p, uint32_t src_ip, uint32_t dst_ip) {
         /* passive connect states */
         case STATE_LISTEN: {
             /* we're in listen and they want to talk to us */
-            if (!(packet_flags & PKT_SYN)) {
-                /* not a SYN, send RST */
+            if ((packet_flags & (PKT_SYN | PKT_ACK)) != PKT_SYN) {
+                /* Not a SYN, send RST. An ack cannot be for anything that a listener sent, so
+                 * that goes for a SYN|ACK too (RFC 9293 3.10.7.2). */
                 goto send_reset;
             }
 
