@@ -1113,6 +1113,60 @@ static bool rst_in_syn_sent(void) {
     END_TEST;
 }
 
+/* A peer that repeats its SYN has not seen our SYN|ACK, and gets it again. */
+static bool repeated_syn(void) {
+    BEGIN_TEST;
+
+    const uint16_t port = TCP_TEST_PORT_BASE + 20;
+    const uint16_t peer_port = 4401;
+    tcp_socket_t *listener = NULL;
+    ASSERT_EQ(NO_ERROR, tcp_open_listen(&listener, port), "");
+
+    peer_start();
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x02 /* SYN */, 8000, 0), "");
+    struct inject_frame first;
+    ASSERT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x12 /* SYN|ACK */, 5000, &first), "");
+    const uint32_t iss = ntohl(first.tcp.seq_num);
+    tcp_socket_t *conn = NULL;
+    ASSERT_EQ(NO_ERROR, tcp_accept_timeout(listener, &conn, 5000), "");
+
+    /* the retransmit timer sends SYN|ACKs too, but not this many in 2 seconds */
+    const uint repeats = 3;
+    peer_start();
+    for (uint i = 0; i < repeats; i++) {
+        EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x02 /* SYN */, 8000, 0), "");
+    }
+    struct inject_frame again;
+    uint count = 0;
+    for (lk_time_t waited = 0; waited < 2000 && count < repeats; waited += 10) {
+        thread_sleep(10);
+        count = count_tcp_frames(testnetif_peer_mac(), 0x12 /* SYN|ACK */, &again);
+    }
+    EXPECT_GE(count, repeats, "each SYN should draw a SYN|ACK");
+    if (count > 0) {
+        EXPECT_EQ(iss, ntohl(again.tcp.seq_num), "the same one as before");
+        EXPECT_EQ(8001U, ntohl(again.tcp.ack_num), "");
+    }
+    EXPECT_EQ(0U, count_tcp_frames(testnetif_peer_mac(), 0x14 /* RST|ACK */, NULL), "");
+
+    /* a SYN|ACK is no repeat of theirs. Two ends that answered one with another would not stop. */
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x12 /* SYN|ACK */, 8000, 99), "");
+    struct inject_frame rst;
+    EXPECT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x04 /* RST */, 2000, &rst), "");
+
+    /* the handshake still completes */
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x10 /* ACK */, 8001, iss + 1), "");
+    uint8_t b = 0;
+    EXPECT_EQ(1, tcp_write_timeout(conn, &b, 1, 5000), "");
+
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x04 /* RST */, 8001, 0), "");
+    EXPECT_EQ(NO_ERROR, tcp_close(conn), "");
+    EXPECT_EQ(NO_ERROR, tcp_close(listener), "");
+    testnetif_configure(NULL);
+
+    END_TEST;
+}
+
 static bool ipv4_input_validation(void) {
     BEGIN_TEST;
 
@@ -1198,5 +1252,6 @@ RUN_TEST(ephemeral_ports)
 RUN_TEST(connect_then_remote_close)
 RUN_TEST(rst_sequence_check)
 RUN_TEST(rst_in_syn_sent)
+RUN_TEST(repeated_syn)
 RUN_TEST(ipv4_input_validation)
 END_TEST_CASE(tcp_tests)

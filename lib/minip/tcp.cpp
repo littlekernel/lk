@@ -744,9 +744,16 @@ bool tcp_input(netif_t *netif, pktbuf_t *p, uint32_t src_ip, uint32_t dst_ip) {
             break;
         }
         case STATE_SYN_RCVD:
+            if ((packet_flags & (PKT_SYN | PKT_ACK)) == PKT_SYN) {
+                /* They must not have seen our SYN|ACK, so send it again. Their ack
+                 * could then be for either one, which makes it useless for timing.
+                 * A SYN|ACK gets no such answer: a peer that is in this state too
+                 * would reply in kind, forever. */
+                s->rtt_pending = false;
+                tcp_send_syn(s, true);
+                break;
+            }
             if (packet_flags & PKT_SYN) {
-                /* they must have not seen our ack of their original syn, retransmit */
-                // XXX implement
                 goto send_reset;
             }
 
