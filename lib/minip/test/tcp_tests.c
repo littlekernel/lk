@@ -1403,6 +1403,90 @@ static bool close_wakes_accept(void) {
     END_TEST;
 }
 
+/* A FIN takes up a sequence, so it waits for the window to open like data does. */
+static bool zero_window_fin(void) {
+    BEGIN_TEST;
+
+    const uint16_t port = TCP_TEST_PORT_BASE + 30;
+    const uint16_t peer_port = 4407;
+    tcp_socket_t *listener = NULL;
+    ASSERT_EQ(NO_ERROR, tcp_open_listen(&listener, port), "");
+    tcp_socket_t *conn = NULL;
+    uint32_t iss = 0;
+    ASSERT_TRUE(peer_connect(listener, peer_port, port, 700, &conn, &iss), "");
+
+    uint8_t b = 0;
+    EXPECT_EQ(1, tcp_write(conn, &b, 1), "");
+    ASSERT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x18 /* PSH|ACK */, 2000, NULL), "");
+    struct inject_frame f;
+    build_tcp_frame_win(&f, IPV4(10, 99, 0, 99), peer_port, port, 0x10 /* ACK */, 701, iss + 2, 0);
+    EXPECT_EQ(NO_ERROR, testnetif_inject(&f, sizeof(f)), "");
+    EXPECT_EQ(NO_ERROR, peer_send(1, port, 0x10 /* ACK */, 0, 1), "");
+    ASSERT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x04 /* RST */, 2000, NULL), "");
+
+    peer_start();
+    EXPECT_EQ(NO_ERROR, tcp_close(conn), "");
+    EXPECT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x10 /* ACK */, 3000, NULL), "no probe");
+    EXPECT_EQ(0U, count_tcp_frames(testnetif_peer_mac(), 0x11 /* FIN|ACK */, NULL), "");
+
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x10 /* ACK */, 701, iss + 2), "");
+    struct inject_frame fin;
+    ASSERT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x11 /* FIN|ACK */, 2000, &fin), "");
+    EXPECT_EQ(iss + 2, ntohl(fin.tcp.seq_num), "");
+
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x04 /* RST */, 701, 0), "");
+    EXPECT_EQ(NO_ERROR, tcp_close(listener), "");
+    testnetif_configure(NULL);
+
+    END_TEST;
+}
+
+/* A peer that runs out of room takes back window it had offered, and drops what is on its way.
+ * That goes out again as soon as the window opens, not when a backed off timer gets to it. */
+static bool window_taken_back(void) {
+    BEGIN_TEST;
+
+    const uint16_t port = TCP_TEST_PORT_BASE + 31;
+    const uint16_t peer_port = 4408;
+    tcp_socket_t *listener = NULL;
+    ASSERT_EQ(NO_ERROR, tcp_open_listen(&listener, port), "");
+    tcp_socket_t *conn = NULL;
+    uint32_t iss = 0;
+    ASSERT_TRUE(peer_connect(listener, peer_port, port, 700, &conn, &iss), "");
+
+    /* two bytes are sent, one arrives */
+    uint8_t b = 0;
+    EXPECT_EQ(1, tcp_write(conn, &b, 1), "");
+    EXPECT_EQ(1, tcp_write(conn, &b, 1), "");
+    struct inject_frame f;
+    build_tcp_frame_win(&f, IPV4(10, 99, 0, 99), peer_port, port, 0x10 /* ACK */, 701, iss + 2, 0);
+    EXPECT_EQ(NO_ERROR, testnetif_inject(&f, sizeof(f)), "");
+
+    /* answer two attempts, which puts the next one 800ms out */
+    for (uint i = 0; i < 2; i++) {
+        EXPECT_EQ(NO_ERROR, peer_send(1, port, 0x10 /* ACK */, 0, 1), "");
+        ASSERT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x04 /* RST */, 2000, NULL), "");
+        peer_start();
+        EXPECT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x18 /* PSH|ACK */, 3000, NULL), "");
+        EXPECT_EQ(NO_ERROR, testnetif_inject(&f, sizeof(f)), "");
+    }
+    EXPECT_EQ(NO_ERROR, peer_send(1, port, 0x10 /* ACK */, 0, 1), "");
+    ASSERT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x04 /* RST */, 2000, NULL), "");
+
+    peer_start();
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x10 /* ACK */, 701, iss + 2), "");
+    EXPECT_EQ(NO_ERROR, peer_send(1, port, 0x10 /* ACK */, 0, 1), "");
+    ASSERT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x04 /* RST */, 2000, NULL), "");
+    EXPECT_EQ(1U, count_tcp_frames(testnetif_peer_mac(), 0x18 /* PSH|ACK */, NULL), "at once");
+
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x04 /* RST */, 701, 0), "");
+    EXPECT_EQ(NO_ERROR, tcp_close(conn), "");
+    EXPECT_EQ(NO_ERROR, tcp_close(listener), "");
+    testnetif_configure(NULL);
+
+    END_TEST;
+}
+
 /* Connections queue up while nobody accepts them, and are handed out in order. */
 static bool accept_backlog(void) {
     BEGIN_TEST;
@@ -1638,6 +1722,8 @@ RUN_TEST(repeated_syn)
 RUN_TEST(syn_in_time_wait)
 RUN_TEST(close_twice)
 RUN_TEST(zero_window_probe)
+RUN_TEST(zero_window_fin)
+RUN_TEST(window_taken_back)
 RUN_TEST(answer_probe)
 RUN_TEST(accept_backlog)
 RUN_TEST(accept_after_handshake)

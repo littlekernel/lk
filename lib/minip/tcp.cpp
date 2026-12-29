@@ -1597,12 +1597,19 @@ static void handle_ack(tcp_socket_t *s, uint32_t sequence, uint32_t win_size, bo
          * other way to tell us it can take more, and without this the
          * send window keeps whatever size our last acked segment happened
          * to name -- for the rest of the connection, if the peer never
-         * acks anything again. Only ever move the right edge forward, so
-         * an old segment arriving late cannot pull it back.
+         * acks anything again. Only move the right edge forward, so an old
+         * segment arriving late cannot pull it back, except to close it.
          */
         const bool idle = s->tx_highest_seq == s->tx_win_low;
-        if (idle && sequence == s->tx_win_low) {
-            /* the answer to a window probe, say: they are still there */
+        const bool window_closed = s->tx_win_high == s->tx_win_low;
+        if (sequence == s->tx_win_low && win_size == 0) {
+            /* should this be a late one, the next answer sets it right, and there will be one: to
+             * what is in flight, or to a probe */
+            s->tx_win_high = s->tx_win_low;
+        }
+        if (sequence == s->tx_win_low && (idle || win_size == 0)) {
+            /* The answer to a window probe, or to something they had no room for. That is no
+             * reason to give up on them, they are still there. */
             s->retransmit_count = 0;
         }
 
@@ -1610,9 +1617,15 @@ static void handle_ack(tcp_socket_t *s, uint32_t sequence, uint32_t win_size, bo
         if (sequence == s->tx_win_low && SEQUENCE_GT(sequence + win_size, s->tx_win_high)) {
             s->tx_win_high = sequence + win_size;
             window_opened = true;
-            if (idle) {
-                /* the probes backed this off, which says nothing about the path */
+            if (window_closed) {
+                /* waiting for this backed the timer off, which says nothing about the path */
                 tcp_update_rto(s);
+                if (tcp_retransmit(s) > 0) {
+                    /* they had taken back window that we were already using, and dropped what
+                     * was in it */
+                    s->stat_retransmits++;
+                    tcp_timer_set(s, &s->retransmit_timer, &handle_retransmit_timeout, s->rto);
+                }
             }
         }
 
@@ -1628,9 +1641,10 @@ static void handle_ack(tcp_socket_t *s, uint32_t sequence, uint32_t win_size, bo
          * the far end is busiest. The ack number alone is a good enough
          * signal -- it stands still only while the receiver is missing
          * something, and data of ours being outstanding says that
-         * something is ours.
+         * something is ours. Except with the window closed: then it was
+         * not lost, there was no room for it.
          */
-        if (bare && sequence == s->tx_win_low && s->tx_highest_seq != s->tx_win_low) {
+        if (bare && sequence == s->tx_win_low && !idle && win_size != 0) {
             s->stat_dupacks++;
             s->dupack_count++;
 
@@ -1780,8 +1794,10 @@ static ssize_t tcp_write_pending_data(tcp_socket_t *s) {
     }
 
     /* a queued FIN follows the last data byte and consumes a sequence of
-     * its own; it goes out once everything ahead of it has been sent */
-    if (s->fin_pending && !s->fin_sent && next == tx_data_top(s)) {
+     * its own; it goes out once everything ahead of it has been sent, and
+     * the peer has room for that sequence */
+    if (s->fin_pending && !s->fin_sent && next == tx_data_top(s) &&
+            SEQUENCE_LT(next, s->tx_win_high)) {
         if (tcp_socket_send(s, NULL, 0, PKT_ACK|PKT_FIN, NULL, 0, next) >= 0) {
             s->fin_seq = next;
             s->fin_sent = true;
@@ -1798,11 +1814,12 @@ static ssize_t tcp_write_pending_data(tcp_socket_t *s) {
     }
     s->tx_highest_seq = next;
 
-    /* Keep the timer running while anything is still owed. With data waiting and nothing in
-     * flight there is no ack to come that would get us going again, so the timer is to ask for
-     * one. Writing more in the meantime does not put that off. */
-    const bool stuck = next == s->tx_win_low && next != tx_data_top(s);
-    if (stuck ? !s->persist : (sent > 0 || (s->fin_pending && !s->fin_sent))) {
+    /* Keep the timer running while anything is still owed. With data or a FIN waiting and
+     * nothing in flight there is no ack to come that would get us going again, so the timer is
+     * to ask for one. Writing more in the meantime does not put that off. */
+    const bool stuck = next == s->tx_win_low &&
+                       (next != tx_data_top(s) || (s->fin_pending && !s->fin_sent));
+    if (stuck ? !s->persist : sent > 0) {
         tcp_timer_set(s, &s->retransmit_timer, &handle_retransmit_timeout, s->rto);
     }
     s->persist = stuck;
@@ -1940,10 +1957,6 @@ static void handle_retransmit_timeout(void *_s) {
             if (tcp_retransmit(s) > 0) {
                 s->stat_retransmits++;
                 tcp_timer_set(s, &s->retransmit_timer, &handle_retransmit_timeout, s->rto);
-            } else {
-                /* nothing to resend; a FIN that failed to allocate a pktbuf
-                 * gets another try here, and rearms the timer itself */
-                tcp_write_pending_data(s);
             }
             break;
     }
