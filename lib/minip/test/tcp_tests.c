@@ -1296,8 +1296,18 @@ static bool zero_window_probe(void) {
     EXPECT_EQ(NO_ERROR, peer_send(1, port, 0x10 /* ACK */, 0, 1), "");
     ASSERT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x04 /* RST */, 2000, NULL), "");
 
+    /* a segment from before that is late: it gets an ack, but its window is history */
     peer_start();
     EXPECT_EQ(1, tcp_write(conn, &b, 1), "");
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x10 /* ACK */, 700, iss + 2), "");
+    struct inject_frame ack;
+    ASSERT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x10 /* ACK */, 2000, &ack), "");
+    EXPECT_EQ(701U, ntohl(ack.tcp.ack_num), "");
+    EXPECT_EQ(NO_ERROR, peer_send(1, port, 0x10 /* ACK */, 0, 1), "");
+    ASSERT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x04 /* RST */, 2000, NULL), "");
+    EXPECT_EQ(0U, count_tcp_frames(testnetif_peer_mac(), 0x18 /* PSH|ACK */, NULL), "");
+
+    peer_start();
     for (uint i = 0; i < 2; i++) {
         struct inject_frame probe;
         bool ok = wait_for_tcp_frame(testnetif_peer_mac(), 0x10 /* ACK */, 3000, &probe);

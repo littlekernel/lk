@@ -347,6 +347,19 @@ static bool tx_queue_has_room(tcp_socket_t *s) {
     return tail != NULL && tx_seg_len(s, tail) < tx_seg_cap(s);
 }
 
+/* true if both ends know each other's sequence, from the end of the handshake on */
+static bool tcp_synchronized(tcp_state_t state) {
+    switch (state) {
+        case STATE_CLOSED:
+        case STATE_LISTEN:
+        case STATE_SYN_SENT:
+        case STATE_SYN_RCVD:
+            return false;
+        default:
+            return true;
+    }
+}
+
 __NO_INLINE static void dump_tcp_header(const tcp_header_t *header) {
     printf("TCP: src_port %u, dest_port %u, seq %u, ack %u, win %u, flags %c%c%c%c%c%c\n",
            ntohs(header->source_port), ntohs(header->dest_port), ntohl(header->seq_num), ntohl(header->ack_num),
@@ -805,9 +818,11 @@ bool tcp_input(netif_t *netif, pktbuf_t *p, uint32_t src_ip, uint32_t dst_ip) {
     }
 
     /* An empty segment from before what we expect next is a keepalive, a window probe, or just
-     * late. Tell them where we are (RFC 9293 3.10.7.4); states with nothing to ack ignore this. */
-    if (bare_ack && SEQUENCE_LT(header->seq_num, s->rx_win_low)) {
+     * late. Tell them where we are, and leave it at that: what it says of their window may have
+     * been overtaken by a later one (RFC 9293 3.10.7.4). */
+    if (bare_ack && tcp_synchronized(s->state) && SEQUENCE_LT(header->seq_num, s->rx_win_low)) {
         send_ack(s);
+        goto done;
     }
 
     switch (s->state) {
@@ -1320,16 +1335,9 @@ static void send_ack(tcp_socket_t *s) {
     DEBUG_ASSERT(s);
     DEBUG_ASSERT(is_mutex_held(&s->lock));
 
-    /* a bare ack is meaningful in every state with a synchronized sequence
-     * space; before that there is nothing to acknowledge with */
-    switch (s->state) {
-        case STATE_CLOSED:
-        case STATE_LISTEN:
-        case STATE_SYN_SENT:
-        case STATE_SYN_RCVD:
-            return;
-        default:
-            break;
+    /* before that there is nothing to acknowledge with */
+    if (!tcp_synchronized(s->state)) {
+        return;
     }
 
     /* acks carry SND.NXT, which sits past a FIN we have already sent */
