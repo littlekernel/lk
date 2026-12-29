@@ -204,7 +204,6 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 - riscv: no -mgeneral-regs-only equivalent; arm32 relies on the default soft abi
 - .cpp -> .cc? (94 .cpp files, .cc rules already exist)
 - clang CI never sets WERROR
-- Fail the link when the image outgrows its ROM: cortex-m images over the flash or ITCM size build fine and hang at boot
 - Linker tables: registration sections (apps, commands, lk_init, fs_impl) are orphans found via __start_/__stop_, placed by each linker's heuristics
     - put them in `.lk_table.<name>.<key>` input sections, start/end markers as zero length arrays in `.0`/`.9`, one `KEEP(*(SORT_BY_NAME(.lk_table.*)))` rule per arch script (or a shared INCLUDE)
     - new tables need no script edits; lk_init could sort by level at link time
@@ -240,6 +239,7 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 
 ## Recently landed
 
+- ~~Fail the link when the image outgrows its ROM: `ROMSIZE` check in `arch/arm/system-twosegment.ld` and `arch/riscv/linker-twosegment.ld`~~
 - ~~rand() replaced: xoshiro128++ seeded from a ChaCha20 generator (arc4random, getentropy), entropy from RDSEED/RDRAND, FEAT_RNG, Zkr, device tree, virtio-rng; C++ `<random>` subset, rust lk::rand (docs/random.md)~~
 - ~~lib/gfx builds only the formats its display drivers name in GFX_FORMATS (every one with tests); one format skips the dispatch and is ~5KB instead of ~13KB on arm64~~
 - ~~lib/gfx in C++ behind its C API: per-format ops tables from templates, unit tests, `gfx bench`, copyrect/clip/line/blend fixes, ARGB blend onto any format, gfx_draw_mono_bitmap(); lib/font draws a glyph in one call and gfxconsole flushes once per print~~

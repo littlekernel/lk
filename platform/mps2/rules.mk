@@ -15,18 +15,21 @@ ifeq ($(MPS2_MACHINE),an385)
 # Cortex-M3. 4MB ZBT SSRAM1 at 0, 4MB SSRAM2&3 at 0x20000000.
 ARM_CPU := cortex-m3
 ROMBASE := 0x00000000
+ROMSIZE ?= 0x400000
 MEMBASE := 0x20000000
 MEMSIZE ?= 0x400000
 else ifeq ($(MPS2_MACHINE),an386)
 # Cortex-M4, same memory map as the an385.
 ARM_CPU := cortex-m4f
 ROMBASE := 0x00000000
+ROMSIZE ?= 0x400000
 MEMBASE := 0x20000000
 MEMSIZE ?= 0x400000
 else ifeq ($(MPS2_MACHINE),an500)
 # Cortex-M7, same memory map as the an385.
 ARM_CPU := cortex-m7-fpu-sp-d16
 ROMBASE := 0x00000000
+ROMSIZE ?= 0x400000
 MEMBASE := 0x20000000
 MEMSIZE ?= 0x400000
 else ifeq ($(MPS2_MACHINE),an505)
@@ -41,6 +44,7 @@ else ifeq ($(MPS2_MACHINE),an505)
 # at 0. Everything is addressed through the secure alias to match.
 ARM_CPU := cortex-m33f
 ROMBASE := 0x10000000
+ROMSIZE ?= 0x400000
 MEMBASE := 0x38000000
 MEMSIZE ?= 0x400000
 else ifeq ($(MPS2_MACHINE),an547)
@@ -49,6 +53,7 @@ else ifeq ($(MPS2_MACHINE),an547)
 # 512KB DTCM at 0x20000000 to leave the data segment some room.
 ARM_CPU := cortex-m55
 ROMBASE := 0x00000000
+ROMSIZE ?= 0x80000
 MEMBASE := 0x21000000
 MEMSIZE ?= 0x400000
 else

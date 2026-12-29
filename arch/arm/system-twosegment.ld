@@ -121,6 +121,10 @@ SECTIONS
     . = %MEMBASE% + %MEMSIZE%;
     _end_of_ram = .;
 
+    ASSERT(%ROMSIZE% == 0 || (__data_start_rom - __rom_start) + (__data_end - __data_start) <= %ROMSIZE%,
+           "Image exceeds allocated ROM region")
+    ASSERT(_end <= _end_of_ram, "Memory layout exceeds allocated RAM region")
+
     /* Strip unnecessary stuff */
     /DISCARD/ : { *(.comment .note .eh_frame) }
 }
