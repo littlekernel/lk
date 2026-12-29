@@ -801,6 +801,12 @@ bool tcp_input(netif_t *netif, pktbuf_t *p, uint32_t src_ip, uint32_t dst_ip) {
         goto done;
     }
 
+    /* An empty segment from before what we expect next is a keepalive, a window probe, or just
+     * late. Tell them where we are (RFC 9293 3.10.7.4); states with nothing to ack ignore this. */
+    if (bare_ack && SEQUENCE_LT(header->seq_num, s->rx_win_low)) {
+        send_ack(s);
+    }
+
     switch (s->state) {
         case STATE_CLOSED:
             /* socket closed, send RST */

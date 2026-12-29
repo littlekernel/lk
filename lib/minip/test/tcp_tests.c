@@ -1248,6 +1248,39 @@ static bool close_twice(void) {
     END_TEST;
 }
 
+/* Keepalives and window probes are empty segments just before what we expect next. The peer takes
+ * the connection for dead if they are not answered. */
+static bool answer_probe(void) {
+    BEGIN_TEST;
+
+    const uint16_t port = TCP_TEST_PORT_BASE + 28;
+    const uint16_t peer_port = 4406;
+    tcp_socket_t *listener = NULL;
+    ASSERT_EQ(NO_ERROR, tcp_open_listen(&listener, port), "");
+    tcp_socket_t *conn = NULL;
+    uint32_t iss = 0;
+    ASSERT_TRUE(peer_connect(listener, peer_port, port, 800, &conn, &iss), "");
+
+    /* an ordinary ack first, which must not get one back */
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x10 /* ACK */, 801, iss + 1), "");
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x10 /* ACK */, 800, iss + 1), "");
+    struct inject_frame ack;
+    bool ok = wait_for_tcp_frame(testnetif_peer_mac(), 0x10 /* ACK */, 2000, &ack);
+    EXPECT_TRUE(ok, "no answer");
+    if (ok) {
+        EXPECT_EQ(iss + 1, ntohl(ack.tcp.seq_num), "");
+        EXPECT_EQ(801U, ntohl(ack.tcp.ack_num), "");
+        EXPECT_EQ(1U, count_tcp_frames(testnetif_peer_mac(), 0x10 /* ACK */, NULL), "");
+    }
+
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x04 /* RST */, 801, 0), "");
+    EXPECT_EQ(NO_ERROR, tcp_close(conn), "");
+    EXPECT_EQ(NO_ERROR, tcp_close(listener), "");
+    testnetif_configure(NULL);
+
+    END_TEST;
+}
+
 /* Connections queue up while nobody accepts them, and are handed out in order. */
 static bool accept_backlog(void) {
     BEGIN_TEST;
@@ -1482,6 +1515,7 @@ RUN_TEST(rst_in_syn_sent)
 RUN_TEST(repeated_syn)
 RUN_TEST(syn_in_time_wait)
 RUN_TEST(close_twice)
+RUN_TEST(answer_probe)
 RUN_TEST(accept_backlog)
 RUN_TEST(accept_after_handshake)
 RUN_TEST(accept_queue_full)

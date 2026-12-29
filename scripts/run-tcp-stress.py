@@ -427,6 +427,18 @@ def lossy_clients(c):
     in_parallel(6, client)
 
 
+def keepalive(c):
+    """an idle client that checks on the guest, and gives up if it does not answer"""
+    s = connect(7)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    s.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 1)
+    s.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 1)
+    s.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 2)
+    time.sleep(6)
+    echo(s, b'still there')
+    s.close()
+
+
 def loss_to_guest(c):
     """2% loss, delay and reordering on the way to the guest"""
     sh(f'tc qdisc add dev {IF} root netem delay 3ms 2ms loss 2% reorder 10%')
@@ -564,7 +576,8 @@ def syn_flood(c):
 GROUPS = [
     (refused, sequential, raw_handshakes), (open_close,), (concurrent_clients, half_close),
     (resets,), (chargen, discard), (slow_reader,), (loss_to_guest,), (loss_from_guest,),
-    (slow_handshake, time_wait_reuse), (forged_resets,), (odd_segments,), (syn_flood,),
+    (keepalive,), (slow_handshake, time_wait_reuse),
+    (forged_resets,), (odd_segments,), (syn_flood,),
 ]
 SCENARIOS = {f.__name__: f for group in GROUPS for f in group}
 
