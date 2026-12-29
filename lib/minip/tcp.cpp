@@ -266,6 +266,7 @@ static status_t tcp_send(ipv4_addr_t dest_ip, uint16_t dest_port, ipv4_addr_t sr
                          uint32_t ack, uint32_t sequence, uint16_t window_size);
 static status_t tcp_socket_send(tcp_socket_t *s, const iovec_t *iov, size_t iov_cnt,
                                 tcp_flags_t flags, const void *options, size_t options_length, uint32_t sequence);
+static void handle_reset(tcp_socket_t *s, uint32_t sequence, bool has_ack, uint32_t ack);
 static bool handle_data(tcp_socket_t *s, pktbuf_t *p, uint32_t sequence);
 static void send_ack(tcp_socket_t *s);
 static void handle_ack(tcp_socket_t *s, uint32_t sequence, uint32_t win_size, bool bare);
@@ -672,7 +673,7 @@ bool tcp_input(netif_t *netif, pktbuf_t *p, uint32_t src_ip, uint32_t dst_ip) {
 
     /* check to see if they're resetting us */
     if (packet_flags & PKT_RST) {
-        tcp_abort(s);
+        handle_reset(s, header->seq_num, (packet_flags & PKT_ACK) != 0, header->ack_num);
         goto done;
     }
 
@@ -942,6 +943,35 @@ send_reset:
                  NULL, 0, PKT_RST | PKT_ACK, NULL, 0, header->seq_num + seg_len, 0, 0);
     }
     return false;
+}
+
+/* Process a reset. Anyone can forge one that has our addresses and ports, so it
+ * has to name a sequence as well (RFC 9293 3.10.7.3 and 3.10.7.4).
+ */
+static void handle_reset(tcp_socket_t *s, uint32_t sequence, bool has_ack, uint32_t ack) {
+    DEBUG_ASSERT(is_mutex_held(&s->lock));
+
+    switch (s->state) {
+        case STATE_CLOSED:
+        case STATE_LISTEN:
+            return;
+        case STATE_SYN_SENT:
+            /* their sequence is still unknown; it has to ack our SYN */
+            if (has_ack && ack == s->tx_win_low + 1) {
+                tcp_abort(s);
+            }
+            return;
+        default:
+            break;
+    }
+
+    if (sequence == s->rx_win_low) {
+        tcp_abort(s);
+    } else if (SEQUENCE_GT(sequence, s->rx_win_low) && SEQUENCE_LTE(sequence, s->rx_win_high)) {
+        /* A guess, or a real one that overtook data. Ack what we have: a peer
+         * without the connection answers with a reset at just that sequence. */
+        tcp_socket_send(s, NULL, 0, PKT_ACK, NULL, 0, s->tx_highest_seq);
+    }
 }
 
 /* Queue an in-window segment on the socket's receive queue, which is kept

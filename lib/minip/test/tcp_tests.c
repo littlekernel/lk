@@ -805,28 +805,38 @@ static void build_tcp_frame(struct inject_frame *f, ipv4_addr_t src_ip, uint16_t
     build_tcp_frame_ack(f, src_ip, src_port, dst_port, flags, seq, 0);
 }
 
-/* scan the capture ring for a TCP frame to dst_mac with the given flags, copied to out if given */
+/* count the TCP frames to dst_mac with the given flags in the capture ring; the most recent one is
+ * copied to out if given */
+static uint count_tcp_frames(const uint8_t *dst_mac, uint16_t flags, struct inject_frame *out) {
+    uint count = 0;
+    for (uint idx = 0; idx < TESTNETIF_CAPTURE_FRAMES; idx++) {
+        uint8_t frame[TESTNETIF_CAPTURE_BYTES];
+        size_t len = testnetif_capture_get(idx, frame, sizeof(frame));
+        if (len < sizeof(struct inject_frame)) {
+            continue;
+        }
+        const struct inject_frame *f = (const struct inject_frame *)frame;
+        if (memcmp(f->eth.dst_mac, dst_mac, 6) != 0 ||
+                ntohs(f->eth.type) != ETH_TYPE_IPV4 ||
+                f->ip.proto != IP_PROTO_TCP) {
+            continue;
+        }
+        if ((ntohs(f->tcp.length_flags) & 0x3f) == flags) {
+            if (out && count == 0) {
+                *out = *f;
+            }
+            count++;
+        }
+    }
+    return count;
+}
+
+/* wait for a TCP frame to dst_mac with the given flags, copied to out if given */
 static bool wait_for_tcp_frame(const uint8_t *dst_mac, uint16_t flags, lk_time_t timeout,
                                struct inject_frame *out) {
     for (lk_time_t waited = 0; waited <= timeout; waited += 10) {
-        for (uint idx = 0; idx < TESTNETIF_CAPTURE_FRAMES; idx++) {
-            uint8_t frame[TESTNETIF_CAPTURE_BYTES];
-            size_t len = testnetif_capture_get(idx, frame, sizeof(frame));
-            if (len < sizeof(struct inject_frame)) {
-                continue;
-            }
-            const struct inject_frame *f = (const struct inject_frame *)frame;
-            if (memcmp(f->eth.dst_mac, dst_mac, 6) != 0 ||
-                    ntohs(f->eth.type) != ETH_TYPE_IPV4 ||
-                    f->ip.proto != IP_PROTO_TCP) {
-                continue;
-            }
-            if ((ntohs(f->tcp.length_flags) & 0x3f) == flags) {
-                if (out) {
-                    *out = *f;
-                }
-                return true;
-            }
+        if (count_tcp_frames(dst_mac, flags, out) > 0) {
+            return true;
         }
         thread_sleep(10);
     }
@@ -969,6 +979,140 @@ static bool connect_then_remote_close(void) {
     END_TEST;
 }
 
+/* The tests below play the peer at 10.99.0.99 by hand. Nothing we send comes back to us, the
+ * capture ring still sees it. */
+static void peer_start(void) {
+    testnetif_get();
+    arp_cache_update(IPV4(10, 99, 0, 99), testnetif_peer_mac());
+
+    const testnetif_faults_t faults = { .drop_every = 1 };
+    testnetif_configure(&faults);
+}
+
+static status_t peer_send(uint16_t peer_port, uint16_t port, uint16_t flags, uint32_t seq,
+                          uint32_t ack) {
+    struct inject_frame f;
+    build_tcp_frame_ack(&f, IPV4(10, 99, 0, 99), peer_port, port, flags, seq, ack);
+    return testnetif_inject(&f, sizeof(f));
+}
+
+/* The peer connects to port, which is being listened on, with a SYN at seq. Our side's initial
+ * sequence is returned in iss. Leaves the capture ring empty. */
+static bool peer_connect(tcp_socket_t *listener, uint16_t peer_port, uint16_t port, uint32_t seq,
+                         tcp_socket_t **conn, uint32_t *iss) {
+    peer_start();
+
+    struct inject_frame synack;
+    if (peer_send(peer_port, port, 0x02 /* SYN */, seq, 0) < 0 ||
+            !wait_for_tcp_frame(testnetif_peer_mac(), 0x12 /* SYN|ACK */, 5000, &synack)) {
+        return false;
+    }
+    *iss = ntohl(synack.tcp.seq_num);
+    if (tcp_accept_timeout(listener, conn, 5000) < 0) {
+        return false;
+    }
+    if (peer_send(peer_port, port, 0x10 /* ACK */, seq + 1, *iss + 1) < 0) {
+        return false;
+    }
+
+    peer_start();
+    return true;
+}
+
+/* Only a reset at exactly the next sequence we expect ends a connection. One elsewhere in the
+ * window is answered with an ack, and one outside of it is ignored. */
+static bool rst_sequence_check(void) {
+    BEGIN_TEST;
+
+    const uint16_t port = TCP_TEST_PORT_BASE + 18;
+    const uint16_t peer_port = 4400;
+    tcp_socket_t *listener = NULL;
+    ASSERT_EQ(NO_ERROR, tcp_open_listen(&listener, port), "");
+    tcp_socket_t *conn = NULL;
+    uint32_t iss = 0;
+    ASSERT_TRUE(peer_connect(listener, peer_port, port, 7000, &conn, &iss), "");
+
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x04 /* RST */, 7000, 0), "before the window");
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x04 /* RST */, 7001 + 0x10000, 0), "after it");
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x04 /* RST */, 7002, 0), "inside");
+
+    struct inject_frame ack;
+    bool ok = wait_for_tcp_frame(testnetif_peer_mac(), 0x10 /* ACK */, 2000, &ack);
+    EXPECT_TRUE(ok, "the connection should be there to answer the last one");
+    if (ok) {
+        EXPECT_EQ(iss + 1, ntohl(ack.tcp.seq_num), "");
+        EXPECT_EQ(7001U, ntohl(ack.tcp.ack_num), "");
+        EXPECT_EQ(1U, count_tcp_frames(testnetif_peer_mac(), 0x10, NULL),
+                  "the ones outside of the window are not answered");
+    }
+
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x04 /* RST */, 7001, 0), "the real one");
+
+    /* the connection is gone, so more of it draws a reset */
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x10 /* ACK */, 7001, iss + 1), "");
+    ok = wait_for_tcp_frame(testnetif_peer_mac(), 0x04 /* RST */, 2000, NULL);
+    EXPECT_TRUE(ok, "the reset should have ended the connection");
+    if (ok) {
+        uint8_t b;
+        EXPECT_EQ(ERR_CHANNEL_CLOSED, tcp_read(conn, &b, 1), "");
+    }
+
+    EXPECT_EQ(NO_ERROR, tcp_close(conn), "");
+    EXPECT_EQ(NO_ERROR, tcp_close(listener), "");
+    testnetif_configure(NULL);
+
+    END_TEST;
+}
+
+/* There is no window yet in SYN_SENT: a reset counts if it acks our SYN. */
+static bool rst_in_syn_sent(void) {
+    BEGIN_TEST;
+
+    const uint16_t port = TCP_TEST_PORT_BASE + 19;
+
+    for (int refuse = 0; refuse < 2; refuse++) {
+        peer_start();
+
+        struct connect_result res = { .port = port, .err = 1 };
+        thread_t *t = thread_create("tcp test connect", &connect_peer_worker, &res,
+                                    DEFAULT_PRIORITY, DEFAULT_STACK_SIZE);
+        thread_resume(t);
+
+        struct inject_frame syn;
+        bool ok = wait_for_tcp_frame(testnetif_peer_mac(), 0x02 /* SYN */, 5000, &syn);
+        EXPECT_TRUE(ok, "no SYN");
+        if (ok) {
+            const uint16_t local_port = ntohs(syn.tcp.source_port);
+            const uint32_t iss = ntohl(syn.tcp.seq_num);
+            if (refuse) {
+                peer_send(port, local_port, 0x14 /* RST|ACK */, 0, iss + 1);
+            } else {
+                peer_send(port, local_port, 0x04 /* RST */, 0, 0);
+                peer_send(port, local_port, 0x04 /* RST */, 0, iss + 1);
+                peer_send(port, local_port, 0x14 /* RST|ACK */, 0, iss);
+                peer_send(port, local_port, 0x14 /* RST|ACK */, 0, iss + 2);
+                peer_send(port, local_port, 0x12 /* SYN|ACK */, 5000, iss + 1);
+            }
+        }
+
+        /* sooner than the SYN would time out */
+        ASSERT_EQ(NO_ERROR, thread_join(t, NULL, ok ? 10000 : INFINITE_TIME), "");
+        if (refuse) {
+            EXPECT_EQ(ERR_CHANNEL_CLOSED, res.err, "refused");
+        } else {
+            EXPECT_EQ(NO_ERROR, res.err, "none of those resets acked the SYN");
+            if (ok) {
+                peer_send(port, ntohs(syn.tcp.source_port), 0x04 /* RST */, 5001, 0);
+            }
+        }
+        ASSERT_NONNULL(res.sock, "");
+        EXPECT_EQ(NO_ERROR, tcp_close(res.sock), "");
+    }
+    testnetif_configure(NULL);
+
+    END_TEST;
+}
+
 static bool ipv4_input_validation(void) {
     BEGIN_TEST;
 
@@ -1052,5 +1196,7 @@ RUN_TEST(congestion_window)
 RUN_TEST(rst_on_closed_port)
 RUN_TEST(ephemeral_ports)
 RUN_TEST(connect_then_remote_close)
+RUN_TEST(rst_sequence_check)
+RUN_TEST(rst_in_syn_sent)
 RUN_TEST(ipv4_input_validation)
 END_TEST_CASE(tcp_tests)
