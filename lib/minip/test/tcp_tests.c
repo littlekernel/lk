@@ -808,26 +808,35 @@ static void build_tcp_frame(struct inject_frame *f, ipv4_addr_t src_ip, uint16_t
 /* count the TCP frames to dst_mac with the given flags in the capture ring; the most recent one is
  * copied to out if given */
 static uint count_tcp_frames(const uint8_t *dst_mac, uint16_t flags, struct inject_frame *out) {
-    uint count = 0;
-    for (uint idx = 0; idx < TESTNETIF_CAPTURE_FRAMES; idx++) {
-        uint8_t frame[TESTNETIF_CAPTURE_BYTES];
-        size_t len = testnetif_capture_get(idx, frame, sizeof(frame));
-        if (len < sizeof(struct inject_frame)) {
-            continue;
-        }
-        const struct inject_frame *f = (const struct inject_frame *)frame;
-        if (memcmp(f->eth.dst_mac, dst_mac, 6) != 0 ||
-                ntohs(f->eth.type) != ETH_TYPE_IPV4 ||
-                f->ip.proto != IP_PROTO_TCP) {
-            continue;
-        }
-        if ((ntohs(f->tcp.length_flags) & 0x3f) == flags) {
-            if (out && count == 0) {
-                *out = *f;
+    uint count;
+    uint tx_count;
+
+    /* A frame sent in the middle of this moves the others along by one, and would have one of them
+     * counted twice. Connections of earlier tests still retransmit now and then, so start over. */
+    do {
+        count = 0;
+        tx_count = testnetif_tx_count();
+        for (uint idx = 0; idx < TESTNETIF_CAPTURE_FRAMES; idx++) {
+            uint8_t frame[TESTNETIF_CAPTURE_BYTES];
+            size_t len = testnetif_capture_get(idx, frame, sizeof(frame));
+            if (len < sizeof(struct inject_frame)) {
+                continue;
             }
-            count++;
+            const struct inject_frame *f = (const struct inject_frame *)frame;
+            if (memcmp(f->eth.dst_mac, dst_mac, 6) != 0 ||
+                    ntohs(f->eth.type) != ETH_TYPE_IPV4 ||
+                    f->ip.proto != IP_PROTO_TCP) {
+                continue;
+            }
+            if ((ntohs(f->tcp.length_flags) & 0x3f) == flags) {
+                if (out && count == 0) {
+                    *out = *f;
+                }
+                count++;
+            }
         }
-    }
+    } while (testnetif_tx_count() != tx_count);
+
     return count;
 }
 
