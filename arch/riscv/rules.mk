@@ -127,6 +127,7 @@ KERNEL_LOAD_OFFSET ?= 0
 endif
 
 ROMBASE ?= 0
+ROMSIZE ?= 0
 
 GLOBAL_DEFINES += ROMBASE=$(ROMBASE)
 GLOBAL_DEFINES += MEMBASE=$(MEMBASE)
@@ -240,7 +241,7 @@ GENERATED += \
 $(BUILDDIR)/linker-%.ld: $(LOCAL_DIR)/linker-%.ld $(wildcard arch/*.ld) linkerscript.phony
 	@echo generating $@
 	@$(MKDIR)
-	$(NOECHO)sed "s/%BITS%/$(SUBARCH)/g;s/%ROMBASE%/$(ROMBASE)/;s/%MEMBASE%/$(MEMBASE)/;s/%MEMSIZE%/$(MEMSIZE)/;s/%KERNEL_BASE%/$(KERNEL_BASE)/;s/%KERNEL_LOAD_OFFSET%/$(KERNEL_LOAD_OFFSET)/" < $< > $@.tmp
+	$(NOECHO)sed "s/%BITS%/$(SUBARCH)/g;s/%ROMBASE%/$(strip $(ROMBASE))/g;s/%ROMSIZE%/$(strip $(ROMSIZE))/g;s/%MEMBASE%/$(strip $(MEMBASE))/g;s/%MEMSIZE%/$(strip $(MEMSIZE))/g;s/%KERNEL_BASE%/$(strip $(KERNEL_BASE))/g;s/%KERNEL_LOAD_OFFSET%/$(strip $(KERNEL_LOAD_OFFSET))/g" < $< > $@.tmp
 	@$(call TESTANDREPLACEFILE,$@.tmp,$@)
 
 linkerscript.phony:

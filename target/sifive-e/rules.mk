@@ -6,6 +6,7 @@ PLATFORM := sifive
 VARIANT := sifive_e
 WITH_LINKER_GC ?= 1
 
+ROMSIZE ?= 0xc00000   # 12MB user flash after 4MB bootloader
 MEMSIZE ?= 0x4000     # 16KB
 GLOBAL_DEFINES += TARGET_HAS_DEBUG_LED=1
 

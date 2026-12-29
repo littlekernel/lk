@@ -14,6 +14,7 @@ ifeq ($(STM32_CHIP),stm32h563_xi)
 GLOBAL_DEFINES += STM32H563xx
 # XXX workaround for uppercasing in GLOBAL_DEFINES
 GLOBAL_COMPILEFLAGS += -DSTM32H563xx
+ROMSIZE ?= 0x200000
 # SRAM1, SRAM2 and SRAM3 are contiguous from MEMBASE: 256K + 64K + 320K
 MEMSIZE ?= 0xa0000
 else

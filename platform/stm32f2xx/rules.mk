@@ -4,6 +4,7 @@ MODULE := $(LOCAL_DIR)
 
 # ROMBASE, MEMBASE, and MEMSIZE are required for the linker script
 ROMBASE := 0x08000000
+ROMSIZE ?= 0x100000
 MEMBASE := 0x20000000
 # default memsize, specific STM32_CHIP may override this
 # and target/project may have already overridden
