@@ -86,7 +86,14 @@ typedef struct tcp_socket tcp_socket_t;
 // Connect and wait for the handshake to finish. Succeeds even if the peer has already closed its
 // side again. *handle is set on ERR_CHANNEL_CLOSED too (refused or no answer), and needs closing.
 status_t tcp_connect(tcp_socket_t **handle, uint32_t addr, uint16_t port);
+
+// Listen on a port. Connections are answered from here on, and up to a fixed number of them
+// (16, less with a small pktbuf pool) wait until they are accepted. Closing the listener resets
+// the ones that were not.
 status_t tcp_open_listen(tcp_socket_t **handle, uint16_t port);
+
+// Get the next connection whose handshake is through, waiting up to timeout for one. The peer may
+// have closed or reset it again already, which reading or writing it will tell.
 status_t tcp_accept_timeout(tcp_socket_t *listen_socket, tcp_socket_t **accept_socket, lk_time_t timeout);
 status_t tcp_close(tcp_socket_t *socket);
 

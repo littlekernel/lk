@@ -556,7 +556,7 @@ def syn_flood(c):
             s = connect(7, 30)
             echo(s, bytes(3000))
             s.close()
-    answered = sum(s.flags == SYN | ACK for s in c.raw.drain())
+    answered = len({s.dport for s in c.raw.drain() if s.flags == SYN | ACK})
     return f'{answered} of {200 * c.scale} SYNs answered'
 
 

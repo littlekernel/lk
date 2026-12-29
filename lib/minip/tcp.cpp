@@ -131,9 +131,15 @@ typedef struct tcp_socket {
     uint32_t stat_fast_retransmits;
     uint32_t stat_dupacks;
 
-    /* listen accept */
-    semaphore_t accept_sem;
-    struct tcp_socket *accepted;
+    /* Connections to a listener that nobody has accepted yet, oldest first, from their SYN on.
+     * The first three are the listener's, the others belong to each connection in the queue.
+     * Guarded by tcp_socket_list_lock, not by the lock of either socket. */
+    struct list_node accept_queue;
+    uint32_t accept_count;
+    semaphore_t accept_sem; // posted once per connection that is ready
+    struct list_node accept_node;
+    struct tcp_socket *listener; // whose queue this one is in, if any
+    bool accept_ready; // the handshake is through
 
     net_timer_t time_wait_timer;
 
@@ -159,6 +165,12 @@ typedef struct tcp_socket {
  * count scaled off the pool size.
  */
 #define TCP_TX_MAX_PKTBUFS    MAX(2, MIN(8, PKTBUF_POOL_SIZE / 32))
+
+/* Connections a listener holds for tcp_accept(), handshakes under way
+ * included. Each may fill its receive window while it waits, hence the
+ * pool size again.
+ */
+#define TCP_ACCEPT_BACKLOG    MAX(2u, MIN(16u, (uint32_t)PKTBUF_POOL_SIZE / 16))
 
 /* Retransmit timeout bounds and the clock granularity the estimator
  * assumes, in milliseconds. RFC 6298 nominates a 1s floor; like most
@@ -283,6 +295,10 @@ static void handle_retransmit_timeout(void *_s);
 static void tcp_send_syn(tcp_socket_t *s, bool with_ack);
 static void handle_time_wait_timeout(void *_s);
 static void handle_delayed_ack_timeout(void *_s);
+static bool accept_queue_make_room(tcp_socket_t *listener);
+static void accept_queue_add(tcp_socket_t *listener, tcp_socket_t *s);
+static void accept_queue_ready(tcp_socket_t *s);
+static bool accept_queue_remove(tcp_socket_t *s);
 static void tcp_remote_close(tcp_socket_t *s);
 static void tcp_abort(tcp_socket_t *s);
 static void tcp_wakeup_waiters(tcp_socket_t *s);
@@ -374,6 +390,9 @@ static void dump_socket(tcp_socket_t *s) {
            s, s->state, tcp_state_to_string(s->state),
            s->local_ip, s->local_port, s->remote_ip, s->remote_port, s->mss,
            s->ref.load(std::memory_order_relaxed));
+    if (s->state == STATE_LISTEN) {
+        printf("\taccept queue: %u of %u\n", s->accept_count, TCP_ACCEPT_BACKLOG);
+    }
     if (s->state == STATE_ESTABLISHED || s->state == STATE_CLOSE_WAIT) {
         printf("\trx: wsize %u wlo %u whi %u (%u) contig %u ooo %u\n",
                s->rx_win_size, s->rx_win_low, s->rx_win_high,
@@ -463,6 +482,110 @@ static void remove_socket_from_list(tcp_socket_t *s) {
     list_delete(&s->node);
 
     mutex_release(&tcp_socket_list_lock);
+}
+
+/* Make sure that a listener can take one more connection. With the queue
+ * full, the oldest handshake is dropped if it is getting nowhere, that is if
+ * our SYN|ACK had to be sent again. A younger one is likely just waiting for
+ * the peer's ack to arrive.
+ */
+static bool accept_queue_make_room(tcp_socket_t *listener) {
+    DEBUG_ASSERT(is_mutex_held(&listener->lock));
+
+    mutex_acquire(&tcp_socket_list_lock);
+    bool room = listener->accept_count < TCP_ACCEPT_BACKLOG;
+    tcp_socket_t *oldest = NULL;
+    if (!room) {
+        tcp_socket_t *e;
+        list_for_every_entry(&listener->accept_queue, e, tcp_socket_t, accept_node) {
+            if (!e->accept_ready) {
+                oldest = e;
+                inc_socket_ref(oldest);
+                break;
+            }
+        }
+    }
+    mutex_release(&tcp_socket_list_lock);
+
+    if (oldest) {
+        mutex_acquire(&oldest->lock);
+        if (oldest->state == STATE_SYN_RCVD && oldest->retransmit_count > 0) {
+            tcp_abort(oldest);
+            room = true;
+        }
+        mutex_release(&oldest->lock);
+        dec_socket_ref(oldest);
+    }
+
+    return room;
+}
+
+/* The queue owns the reference that s was created with. */
+static void accept_queue_add(tcp_socket_t *listener, tcp_socket_t *s) {
+    mutex_acquire(&tcp_socket_list_lock);
+    s->listener = listener;
+    list_add_tail(&listener->accept_queue, &s->accept_node);
+    listener->accept_count++;
+    mutex_release(&tcp_socket_list_lock);
+}
+
+/* The handshake of s is through, let someone accept it. */
+static void accept_queue_ready(tcp_socket_t *s) {
+    mutex_acquire(&tcp_socket_list_lock);
+    if (s->listener) {
+        s->accept_ready = true;
+        sem_post(&s->listener->accept_sem, false);
+    }
+    mutex_release(&tcp_socket_list_lock);
+}
+
+static void accept_queue_remove_locked(tcp_socket_t *s) {
+    DEBUG_ASSERT(is_mutex_held(&tcp_socket_list_lock));
+    DEBUG_ASSERT(s->listener && s->listener->accept_count > 0);
+
+    list_delete(&s->accept_node);
+    s->listener->accept_count--;
+    s->listener = NULL;
+}
+
+/* Take s out of the queue it is in. If that returns true its reference is the
+ * caller's; false means that someone else took it out first.
+ */
+static bool accept_queue_remove(tcp_socket_t *s) {
+    mutex_acquire(&tcp_socket_list_lock);
+    const bool queued = s->listener != NULL;
+    if (queued) {
+        accept_queue_remove_locked(s);
+    }
+    mutex_release(&tcp_socket_list_lock);
+
+    return queued;
+}
+
+/* Reset everything that is still in the queue of a listener that is closing. */
+static void accept_queue_flush(tcp_socket_t *listener) {
+    DEBUG_ASSERT(is_mutex_held(&listener->lock));
+
+    for (;;) {
+        mutex_acquire(&tcp_socket_list_lock);
+        tcp_socket_t *s = list_peek_head_type(&listener->accept_queue, tcp_socket_t, accept_node);
+        if (s) {
+            accept_queue_remove_locked(s);
+        }
+        mutex_release(&tcp_socket_list_lock);
+        if (!s) {
+            break;
+        }
+
+        mutex_acquire(&s->lock);
+        if (s->state != STATE_CLOSED) {
+            tcp_socket_send(s, NULL, 0, PKT_RST | PKT_ACK, NULL, 0, s->tx_highest_seq);
+        }
+        tcp_remote_close(s);
+        remove_socket_from_list(s);
+        mutex_release(&s->lock);
+        dec_socket_ref(s);
+    }
 }
 
 /* Pick a local port for an outgoing connection from the dynamic range,
@@ -691,8 +814,8 @@ bool tcp_input(netif_t *netif, pktbuf_t *p, uint32_t src_ip, uint32_t dst_ip) {
                 goto send_reset;
             }
 
-            /* see if we have a slot to accept */
-            if (s->accepted != NULL)
+            /* see if we have a slot to accept; if not, they will try again */
+            if (!accept_queue_make_room(s))
                 goto done;
 
             /* make a new accept socket */
@@ -727,9 +850,8 @@ bool tcp_input(netif_t *netif, pktbuf_t *p, uint32_t src_ip, uint32_t dst_ip) {
             accept_socket->rx_win_low = header->seq_num + 1;
             accept_socket->rx_win_high = accept_socket->rx_win_low + accept_socket->rx_win_size - 1;
 
-            /* save this socket and wake anyone up that is waiting to accept */
-            s->accepted = accept_socket;
-            sem_post(&s->accept_sem, true);
+            /* it can be accepted once they ack our SYN */
+            accept_queue_add(s, accept_socket);
 
             /* send a SYN|ACK; the SYN consumes a sequence */
             accept_socket->tx_win_low++;
@@ -773,8 +895,7 @@ bool tcp_input(netif_t *netif, pktbuf_t *p, uint32_t src_ip, uint32_t dst_ip) {
                 s->retransmit_count = 0;
                 s->state = STATE_ESTABLISHED;
 
-                /* wake any writer waiting out the handshake */
-                event_signal(&s->tx_event, true);
+                accept_queue_ready(s);
             } else {
                 goto send_reset;
             }
@@ -1745,8 +1866,7 @@ static void handle_retransmit_timeout(void *_s) {
             if (++s->retransmit_count >= SYN_RETRANSMIT_RETRIES) {
                 /* give up establishing the connection */
                 LTRACEF("s %p, giving up on connection establishment\n", s);
-                s->state = STATE_CLOSED;
-                tcp_wakeup_waiters(s);
+                tcp_abort(s);
             } else {
                 tcp_send_syn(s, (s->state == STATE_SYN_RCVD));
                 tcp_timer_set(s, &s->retransmit_timer, &handle_retransmit_timeout, s->rto);
@@ -1840,7 +1960,8 @@ static void tcp_remote_close(tcp_socket_t *s) {
 /* Tear a connection down from the stack side, for a reset or a peer that
  * has stopped answering. States past tcp_close() have no owner left to
  * come back and free the socket, so they also give up their list entry and
- * the reference that came with it.
+ * the reference that came with it. The same goes for a handshake that has
+ * yet to be accepted, unless its listener is closing and sees to it.
  */
 static void tcp_abort(tcp_socket_t *s) {
     DEBUG_ASSERT(is_mutex_held(&s->lock));
@@ -1856,6 +1977,9 @@ static void tcp_abort(tcp_socket_t *s) {
         case STATE_LAST_ACK:
         case STATE_TIME_WAIT:
             unowned = true;
+            break;
+        case STATE_SYN_RCVD:
+            unowned = accept_queue_remove(s);
             break;
         default:
             unowned = false;
@@ -1899,6 +2023,7 @@ static tcp_socket_t *create_tcp_socket(void) {
     list_initialize(&s->tx_queue);
     event_init(&s->tx_event, true, 0);
 
+    list_initialize(&s->accept_queue);
     sem_init(&s->accept_sem, 0);
     event_init(&s->connect_event, false, 0);
 
@@ -2024,16 +2149,25 @@ status_t tcp_accept_timeout(tcp_socket_t *listen_socket, tcp_socket_t **accept_s
         return ERR_TIMED_OUT;
     }
 
-    mutex_acquire(&s->lock);
-
-    /* we got here, grab the accepted socket and return */
-    DEBUG_ASSERT(s->accepted);
-    *accept_socket = s->accepted;
-    s->accepted = NULL;
-
-    mutex_release(&s->lock);
+    /* the semaphore counts the connections that are ready, so there is one, unless the
+     * listener has been closed */
+    mutex_acquire(&tcp_socket_list_lock);
+    tcp_socket_t *found = NULL;
+    tcp_socket_t *e;
+    list_for_every_entry(&s->accept_queue, e, tcp_socket_t, accept_node) {
+        if (e->accept_ready) {
+            found = e;
+            accept_queue_remove_locked(found);
+            break;
+        }
+    }
+    mutex_release(&tcp_socket_list_lock);
     dec_socket_ref(s);
 
+    if (!found)
+        return ERR_CHANNEL_CLOSED;
+
+    *accept_socket = found;
     return NO_ERROR;
 }
 
@@ -2162,14 +2296,6 @@ ssize_t tcp_write_timeout(tcp_socket_t *socket, const void *buf, size_t len, lk_
 
         mutex_acquire(&s->lock);
 
-        /* an accepted socket is handed out while the handshake may still
-         * be completing; wait for it rather than failing the write */
-        if (s->state == STATE_SYN_RCVD) {
-            event_unsignal(&s->tx_event);
-            mutex_release(&s->lock);
-            continue;
-        }
-
         /* check to see if we've closed */
         if (s->state != STATE_ESTABLISHED && s->state != STATE_CLOSE_WAIT) {
             mutex_release(&s->lock);
@@ -2280,10 +2406,12 @@ status_t tcp_close(tcp_socket_t *socket) {
 
             s->state = STATE_CLOSED;
 
+            /* nobody is left to accept these */
+            accept_queue_flush(s);
+
             /* drop the extra ref that was held when the socket was created */
             dec_socket_ref(s);
             break;
-        case STATE_SYN_RCVD:
         case STATE_ESTABLISHED:
             s->state = STATE_FIN_WAIT_1;
 
@@ -2309,6 +2437,7 @@ status_t tcp_close(tcp_socket_t *socket) {
             /* these states are all post tcp_close(), so it's invalid to call it here */
             err = ERR_CHANNEL_CLOSED;
             goto out;
+        case STATE_SYN_RCVD: /* belongs to the listener, nobody else has seen it yet */
         default:
             PANIC_UNIMPLEMENTED;
     }

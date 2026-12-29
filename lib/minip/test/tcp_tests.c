@@ -1017,10 +1017,8 @@ static bool peer_connect(tcp_socket_t *listener, uint16_t peer_port, uint16_t po
         return false;
     }
     *iss = ntohl(synack.tcp.seq_num);
-    if (tcp_accept_timeout(listener, conn, 5000) < 0) {
-        return false;
-    }
-    if (peer_send(peer_port, port, 0x10 /* ACK */, seq + 1, *iss + 1) < 0) {
+    if (peer_send(peer_port, port, 0x10 /* ACK */, seq + 1, *iss + 1) < 0 ||
+            tcp_accept_timeout(listener, conn, 5000) < 0) {
         return false;
     }
 
@@ -1136,8 +1134,6 @@ static bool repeated_syn(void) {
     struct inject_frame first;
     ASSERT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x12 /* SYN|ACK */, 5000, &first), "");
     const uint32_t iss = ntohl(first.tcp.seq_num);
-    tcp_socket_t *conn = NULL;
-    ASSERT_EQ(NO_ERROR, tcp_accept_timeout(listener, &conn, 5000), "");
 
     /* the retransmit timer sends SYN|ACKs too, but not this many in 2 seconds */
     const uint repeats = 3;
@@ -1165,6 +1161,8 @@ static bool repeated_syn(void) {
 
     /* the handshake still completes */
     EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x10 /* ACK */, 8001, iss + 1), "");
+    tcp_socket_t *conn = NULL;
+    ASSERT_EQ(NO_ERROR, tcp_accept_timeout(listener, &conn, 5000), "");
     uint8_t b = 0;
     EXPECT_EQ(1, tcp_write_timeout(conn, &b, 1, 5000), "");
 
@@ -1212,13 +1210,157 @@ static bool syn_in_time_wait(void) {
     EXPECT_TRUE(ok, "the listener should get the second SYN");
     if (ok) {
         EXPECT_EQ(500001U, ntohl(f.tcp.ack_num), "");
-        EXPECT_EQ(NO_ERROR, tcp_accept_timeout(listener, &conn, 5000), "");
         EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x04 /* RST */, 500001, 0), "");
-        EXPECT_EQ(NO_ERROR, tcp_close(conn), "");
     }
 
     EXPECT_EQ(NO_ERROR, tcp_close(listener), "");
     testnetif_configure(NULL);
+
+    END_TEST;
+}
+
+/* Connections queue up while nobody accepts them, and are handed out in order. */
+static bool accept_backlog(void) {
+    BEGIN_TEST;
+
+    enum { CONNECTIONS = 2 };
+    const uint16_t port = TCP_TEST_PORT_BASE + 22;
+    tcp_socket_t *listener = NULL;
+    ASSERT_EQ(NO_ERROR, tcp_open_listen(&listener, port), "");
+
+    tcp_socket_t *socks[CONNECTIONS] = {};
+    const lk_time_t start = current_time();
+    for (uint8_t i = 0; i < CONNECTIONS; i++) {
+        EXPECT_EQ(NO_ERROR, tcp_connect(&socks[i], IPV4(127, 0, 0, 1), port), "");
+        EXPECT_EQ(1, tcp_write(socks[i], &i, 1), "");
+    }
+    EXPECT_LT(current_time() - start, 1000U, "no SYN had to be sent twice");
+
+    for (uint8_t i = 0; i < CONNECTIONS; i++) {
+        tcp_socket_t *conn = NULL;
+        ASSERT_EQ(NO_ERROR, tcp_accept_timeout(listener, &conn, 5000), "");
+        uint8_t b = 0xff;
+        EXPECT_EQ(1, tcp_read(conn, &b, 1), "");
+        EXPECT_EQ(i, b, "in the order they came");
+        EXPECT_EQ(NO_ERROR, tcp_close(socks[i]), "");
+        EXPECT_EQ(NO_ERROR, tcp_close(conn), "");
+    }
+    EXPECT_EQ(NO_ERROR, tcp_close(listener), "");
+
+    END_TEST;
+}
+
+/* A connection can be accepted once its handshake is through, not before. */
+static bool accept_after_handshake(void) {
+    BEGIN_TEST;
+
+    const uint16_t port = TCP_TEST_PORT_BASE + 23;
+    const uint16_t peer_port = 4403;
+    tcp_socket_t *listener = NULL;
+    ASSERT_EQ(NO_ERROR, tcp_open_listen(&listener, port), "");
+    tcp_socket_t *conn = NULL;
+
+    /* one that the peer calls off never shows up */
+    peer_start();
+    struct inject_frame synack;
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x02 /* SYN */, 100, 0), "");
+    ASSERT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x12 /* SYN|ACK */, 5000, NULL), "");
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x04 /* RST */, 101, 0), "");
+
+    peer_start();
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x02 /* SYN */, 200, 0), "");
+    ASSERT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x12 /* SYN|ACK */, 5000, &synack), "");
+    EXPECT_EQ(201U, ntohl(synack.tcp.ack_num), "");
+    EXPECT_EQ(ERR_TIMED_OUT, tcp_accept_timeout(listener, &conn, 20), "");
+
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x10 /* ACK */, 201,
+                                  ntohl(synack.tcp.seq_num) + 1), "");
+    ASSERT_EQ(NO_ERROR, tcp_accept_timeout(listener, &conn, 5000), "");
+    uint8_t b = 0;
+    EXPECT_EQ(1, tcp_write_timeout(conn, &b, 1, 0), "");
+    EXPECT_EQ(ERR_TIMED_OUT, tcp_accept_timeout(listener, &conn, 0), "just the one");
+
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x04 /* RST */, 201, 0), "");
+    EXPECT_EQ(NO_ERROR, tcp_close(conn), "");
+    EXPECT_EQ(NO_ERROR, tcp_close(listener), "");
+    testnetif_configure(NULL);
+
+    END_TEST;
+}
+
+/* Handshakes that nobody finishes fill the queue. Once one of them has gone without an answer for
+ * a retransmit timeout, it makes room for the next. */
+static bool accept_queue_full(void) {
+    BEGIN_TEST;
+
+    const uint16_t port = TCP_TEST_PORT_BASE + 24;
+    const uint16_t peer_port = 4500;
+    tcp_socket_t *listener = NULL;
+    ASSERT_EQ(NO_ERROR, tcp_open_listen(&listener, port), "");
+
+    uint count = 0;
+    struct inject_frame synack = {};
+    for (; count < 64; count++) {
+        peer_start();
+        struct inject_frame f;
+        EXPECT_EQ(NO_ERROR, peer_send(peer_port + count, port, 0x02 /* SYN */, 100, 0), "");
+        /* flush it out with a segment that always gets an answer */
+        EXPECT_EQ(NO_ERROR, peer_send(1, port, 0x10 /* ACK */, 0, 1), "");
+        ASSERT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x04 /* RST */, 5000, NULL), "");
+        if (count_tcp_frames(testnetif_peer_mac(), 0x12 /* SYN|ACK */, &f) == 0) {
+            break;
+        }
+        synack = f;
+    }
+    EXPECT_GE(count, 2U, "more than one fits");
+    EXPECT_LT(count, 64U, "but there is a limit");
+
+    /* a client that keeps trying gets in */
+    bool ok = false;
+    for (uint tries = 0; tries < 50 && !ok; tries++) {
+        thread_sleep(100);
+        peer_start();
+        EXPECT_EQ(NO_ERROR, peer_send(4600, port, 0x02 /* SYN */, 300, 0), "");
+        thread_sleep(10);
+        struct inject_frame f;
+        ok = count_tcp_frames(testnetif_peer_mac(), 0x12 /* SYN|ACK */, &f) > 0 &&
+             ntohl(f.tcp.ack_num) == 301;
+    }
+    EXPECT_TRUE(ok, "the oldest handshake should have made room");
+
+    /* closing the listener takes the rest along: the last one of the batch is gone */
+    EXPECT_EQ(NO_ERROR, tcp_close(listener), "");
+    peer_start();
+    const uint32_t ack = ntohl(synack.tcp.seq_num) + 1;
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port + count - 1, port, 0x10 /* ACK */, 101, ack), "");
+    EXPECT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x04 /* RST */, 2000, NULL), "");
+    testnetif_configure(NULL);
+
+    END_TEST;
+}
+
+/* A connection that is still waiting to be accepted is reset when the listener closes. */
+static bool close_with_backlog(void) {
+    BEGIN_TEST;
+
+    const uint16_t port = TCP_TEST_PORT_BASE + 25;
+    tcp_socket_t *listener = NULL;
+    ASSERT_EQ(NO_ERROR, tcp_open_listen(&listener, port), "");
+    tcp_socket_t *sock = NULL;
+    ASSERT_EQ(NO_ERROR, tcp_connect(&sock, IPV4(127, 0, 0, 1), port), "");
+
+    uint8_t b = 0;
+    EXPECT_EQ(1, tcp_write(sock, &b, 1), "");
+    EXPECT_EQ(NO_ERROR, tcp_close(listener), "");
+
+    status_t err = NO_ERROR;
+    for (uint i = 0; i < 100 && err != ERR_CHANNEL_CLOSED; i++) {
+        thread_sleep(10);
+        ssize_t ret = tcp_write_timeout(sock, &b, 1, 0);
+        err = ret < 0 ? (status_t)ret : NO_ERROR;
+    }
+    EXPECT_EQ(ERR_CHANNEL_CLOSED, err, "");
+    EXPECT_EQ(NO_ERROR, tcp_close(sock), "");
 
     END_TEST;
 }
@@ -1310,5 +1452,9 @@ RUN_TEST(rst_sequence_check)
 RUN_TEST(rst_in_syn_sent)
 RUN_TEST(repeated_syn)
 RUN_TEST(syn_in_time_wait)
+RUN_TEST(accept_backlog)
+RUN_TEST(accept_after_handshake)
+RUN_TEST(accept_queue_full)
+RUN_TEST(close_with_backlog)
 RUN_TEST(ipv4_input_validation)
 END_TEST_CASE(tcp_tests)
