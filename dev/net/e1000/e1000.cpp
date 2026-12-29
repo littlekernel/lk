@@ -430,8 +430,10 @@ int e1000::tx(pktbuf_t *p) {
 
     AutoSpinLock guard(&lock_);
 
-    // if the slot at the tail still holds a pktbuf the ring is full
-    if (tx_pktbuf_[tx_tail_] != nullptr) {
+    // The ring is full with one slot still free: if the tail caught up with the head, the
+    // device would take the ring for empty and never send any of it.
+    const uint32_t next_tail = (tx_tail_ + 1) % txring_len;
+    if (tx_pktbuf_[next_tail] != nullptr) {
         guard.release();
         TRACEF("tx ring full, dropping packet\n");
         pktbuf_free(p, true);
@@ -450,7 +452,7 @@ int e1000::tx(pktbuf_t *p) {
 
     // bump tail forward. The descriptor and the packet it points at must be visible to the
     // device before the tail register hands the descriptor over.
-    tx_tail_ = (tx_tail_ + 1) % txring_len;
+    tx_tail_ = next_tail;
     wmb();
     write_reg(e1000_reg::TDT, tx_tail_);
 
