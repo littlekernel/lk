@@ -100,8 +100,10 @@ class Guest:
             return m
 
     def ask(self, line):
+        """Type a line; returns what it printed."""
         mark = self.command(line)
-        time.sleep(1)
+        # up to the next prompt, unless another thread printed something in the middle of that
+        self.wait(rb'\n\] ', mark, 2)
         with self.cond:
             return self.buf[mark:].decode(errors='replace')
 
@@ -182,11 +184,11 @@ class Raw:
                     self.queue.append(Segment(sport, dport, flags & 0x3f, seq, ack, win, length))
                     self.cond.notify_all()
 
-    def send(self, sport, dport, flags, seq, ack=0, data=b'', as_host=False):
+    def send(self, sport, dport, flags, seq, ack=0, data=b'', as_host=False, win=8192):
         src = socket.inet_aton(HOST if as_host else GHOST)
         dst = socket.inet_aton(GUEST)
         tcp = struct.pack('!HHIIHHHH', sport, dport, seq & 0xffffffff, ack & 0xffffffff,
-                          5 << 12 | flags, 8192, 0, 0) + data
+                          5 << 12 | flags, win, 0, 0) + data
         cksum = checksum(src + dst + struct.pack('!BBH', 0, 6, len(tcp)) + tcp)
         tcp = tcp[:16] + struct.pack('!H', cksum) + tcp[18:]
         ip = struct.pack('!BBHHHBBH', 0x45, 0, 20 + len(tcp), 0, 0x4000, 64, 6, 0) + src + dst
@@ -267,7 +269,7 @@ def in_parallel(count, fn):
     def run(i):
         try:
             fn(i)
-        except (OSError, Fail) as e:
+        except Exception as e:  # whatever it is, a client that stopped is no pass
             errors.append(f'{type(e).__name__}: {e}')
     threads = [threading.Thread(target=run, args=(i,)) for i in range(count)]
     for t in threads:
@@ -405,14 +407,16 @@ def slow_reader(c):
         t = threading.Thread(target=s.sendall, args=(data,))
         t.start()
         got = b''
-        while len(got) < len(data):
-            time.sleep(.02)
-            d = s.recv(1500)
-            if not d:
-                raise Fail(f'eof after {len(got)} of {len(data)} bytes')
-            got += d
-        t.join()
-        s.close()
+        try:
+            while len(got) < len(data):
+                time.sleep(.02)
+                d = s.recv(1500)
+                if not d:
+                    raise Fail(f'eof after {len(got)} of {len(data)} bytes')
+                got += d
+        finally:
+            t.join(20)
+            s.close()
         if got != data:
             raise Fail('the echoed data differs')
     in_parallel(6, client)
@@ -472,6 +476,70 @@ def closed_window(c):
     s.close()
     if got != data:
         raise Fail(f'{len(got)} of {len(data)} bytes came back')
+
+
+def no_room(c):
+    """a peer played by hand answers, but has no room, for the rest of the data or for a FIN"""
+    data = bytes(3000)
+    ports = {'data': 26000, 'fin': 26001}
+    acked, sent = {}, {}
+    for port in ports.values():
+        seq = random.getrandbits(32)
+        c.raw.send(port, 7, SYN, seq)
+        syn = c.raw.expect(port, 7, SYN | ACK)
+        if not syn:
+            raise Fail('no SYN|ACK')
+        acked[port], sent[port] = syn.seq + 1, seq + 1
+        c.raw.send(port, 7, ACK, sent[port], acked[port])
+
+    # one of several segments fits, the others are in flight by then
+    port = ports['data']
+    c.raw.send(port, 7, ACK | PSH, sent[port], acked[port], data[:1400])
+    c.raw.send(port, 7, ACK | PSH, sent[port] + 1400, acked[port], data[1400:2800])
+    c.raw.send(port, 7, ACK | PSH, sent[port] + 2800, acked[port], data[2800:])
+    sent[port] += len(data)
+    end = acked[port] + len(data)
+    first = c.raw.expect(port, 7, ACK | PSH)
+    if not first:
+        raise Fail('no echo')
+    acked[port] += first.len
+
+    # our FIN has the guest close its side as well
+    port = ports['fin']
+    c.raw.send(port, 7, FIN | ACK, sent[port], acked[port], win=0)
+    sent[port] += 1
+
+    # longer than it takes to give up on a peer that is gone
+    until = time.time() + 15
+    while time.time() < until:
+        for s in c.raw.drain():
+            if s.flags & RST:
+                raise Fail(f'reset on port {s.dport}')
+            if s.dport in acked:
+                c.raw.send(s.dport, 7, ACK, sent[s.dport], acked[s.dport], win=0)
+        time.sleep(.01)
+
+    for port in ports.values():
+        c.raw.send(port, 7, ACK, sent[port], acked[port])
+    until = time.time() + 5
+    fin = False
+    while (missing := end - acked[ports['data']]) or not fin:
+        if time.time() > until:
+            raise Fail(f'{missing} bytes missing, FIN {"" if fin else "not "}seen')
+        for s in c.raw.drain():
+            if s.flags & RST:
+                raise Fail(f'reset on port {s.dport}')
+            if s.dport == ports['fin']:
+                fin = fin or bool(s.flags & FIN)
+            else:
+                # a segment that is sent again can start with something that was acked
+                known = (acked[s.dport] - s.seq) & 0xffffffff
+                if known < s.len:
+                    acked[s.dport] += s.len - known
+                    c.raw.send(s.dport, 7, ACK, sent[s.dport], acked[s.dport])
+        time.sleep(.01)
+    for port in ports.values():
+        c.raw.send(port, 7, RST, sent[port])
 
 
 def keepalive(c):
@@ -623,8 +691,8 @@ def syn_flood(c):
 GROUPS = [
     (refused, sequential, raw_handshakes), (open_close,), (concurrent_clients, half_close),
     (resets,), (chargen, discard), (slow_reader,), (loss_to_guest,), (loss_from_guest,),
-    (window_update_lost, keepalive), (closed_window,), (slow_handshake, time_wait_reuse),
-    (forged_resets,), (odd_segments,), (syn_flood,),
+    (window_update_lost, keepalive), (closed_window,), (no_room,),
+    (slow_handshake, time_wait_reuse), (forged_resets,), (odd_segments,), (syn_flood,),
 ]
 SCENARIOS = {f.__name__: f for group in GROUPS for f in group}
 
@@ -702,7 +770,7 @@ def main():
                     help='run just this scenario (can be given several times)')
     ap.add_argument('--scale', type=int, default=1, help='how much of everything to do')
     ap.add_argument('--smp', type=int, default=4, help='cpus per guest (default 4)')
-    ap.add_argument('--jobs', '-j', type=int, default=max(1, min(12, os.cpu_count() // 2)),
+    ap.add_argument('--jobs', '-j', type=int, default=max(1, min(12, (os.cpu_count() or 1) // 2)),
                     help='guests to run side by side (default half the cpus, up to 12)')
     ap.add_argument('--elf', help=f'boot this kernel instead of building {PROJECT}')
     ap.add_argument('--log-dir', help='keep the consoles of the guests here')
@@ -731,7 +799,7 @@ def main():
 
     elf = args.elf
     if not elf:
-        subprocess.run(['make', '-C', LK_ROOT, f'-j{os.cpu_count()}', f'PROJECT={PROJECT}'],
+        subprocess.run(['make', '-C', LK_ROOT, f'-j{os.cpu_count() or 1}', f'PROJECT={PROJECT}'],
                        check=True, stdout=subprocess.DEVNULL)
         elf = os.path.join(os.environ.get('BUILDROOT', LK_ROOT),
                            f'build-{PROJECT}{os.environ.get("BUILDDIR_SUFFIX", "")}', 'lk.elf')
