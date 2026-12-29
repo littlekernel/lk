@@ -233,7 +233,8 @@ with virtio on PCI). `docs/testing.md` describes what each covers.
 The image based filesystem tests have their own runners, which build disk images, boot QEMU
 with one attached and verify the result from the host: `scripts/run-fat-tests.py`,
 `scripts/run-ext2-tests.py` and `scripts/run-rofs-tests.py`. See the Tests section of
-`docs/fs.md`.
+`docs/fs.md`. `scripts/run-tcp-stress.py` runs a real Linux TCP client against `lib/minip` under
+KVM; see `docs/testing.md`.
 
 ### Running a script at boot (`lk.autorun`)
 

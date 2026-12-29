@@ -92,6 +92,21 @@ runner (`scripts/run-fat-tests.py`, `run-ext2-tests.py`, `run-rofs-tests.py`) th
 images, boots QEMU with one and verifies the result afterwards. See the Tests section of
 [fs.md](fs.md).
 
+## TCP stress against a real client
+
+`tcp_tests` runs over loopback and frames that it injects itself. `scripts/run-tcp-stress.py` puts
+the TCP stack of the Linux host on the other end: it boots `pc-x86-64-test` under KVM on a tap and
+works through short connections, half closes, resets, packet loss, reused ports and hand made
+frames against the servers in `app/inetsrv`, then checks that nothing is left behind. It takes
+under a minute and does not need root, but does need KVM and unprivileged user namespaces, so
+it is not part of CI. Run it after changing `lib/minip` or a network driver.
+
+```bash
+./scripts/run-tcp-stress.py                             # everything, on virtio-net
+./scripts/run-tcp-stress.py --nic e1000e --nic e1000    # other network cards
+./scripts/run-tcp-stress.py --only sequential --scale 20    # one scenario, for longer
+```
+
 ## Benchmarks and operator tools
 
 These measure cycle counts or need arguments, so they have no pass/fail criterion and are
