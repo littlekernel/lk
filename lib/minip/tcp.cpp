@@ -138,7 +138,7 @@ typedef struct tcp_socket {
      * Guarded by tcp_socket_list_lock, not by the lock of either socket. */
     struct list_node accept_queue;
     uint32_t accept_count;
-    semaphore_t accept_sem; // posted once per connection that is ready
+    semaphore_t accept_sem; // posted once per connection that is ready, and by closing
     struct list_node accept_node;
     struct tcp_socket *listener; // whose queue this one is in, if any
     bool accept_ready; // the handshake is through
@@ -667,6 +667,7 @@ static bool dec_socket_ref(tcp_socket_t *s) {
         event_destroy(&s->tx_event);
         event_destroy(&s->rx_event);
         event_destroy(&s->connect_event);
+        sem_destroy(&s->accept_sem);
 
         pktbuf_t *q;
         while ((q = list_remove_head_type(&s->rx_queue, pktbuf_t, list)) != NULL) {
@@ -2189,7 +2190,7 @@ status_t tcp_accept_timeout(tcp_socket_t *listen_socket, tcp_socket_t **accept_s
     }
 
     /* the semaphore counts the connections that are ready, so there is one, unless the
-     * listener has been closed */
+     * listener has been closed; that is for everyone to know, so pass it on */
     mutex_acquire(&tcp_socket_list_lock);
     tcp_socket_t *found = NULL;
     tcp_socket_t *e;
@@ -2201,6 +2202,9 @@ status_t tcp_accept_timeout(tcp_socket_t *listen_socket, tcp_socket_t **accept_s
         }
     }
     mutex_release(&tcp_socket_list_lock);
+    if (!found) {
+        sem_post(&s->accept_sem, false);
+    }
     dec_socket_ref(s);
 
     if (!found)
@@ -2455,6 +2459,7 @@ status_t tcp_close(tcp_socket_t *socket) {
 
             /* nobody is left to accept these */
             accept_queue_flush(s);
+            sem_post(&s->accept_sem, false);
 
             /* drop the extra ref that was held when the socket was created */
             dec_socket_ref(s);

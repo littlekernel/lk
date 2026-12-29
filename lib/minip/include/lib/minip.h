@@ -93,7 +93,8 @@ status_t tcp_connect(tcp_socket_t **handle, uint32_t addr, uint16_t port);
 status_t tcp_open_listen(tcp_socket_t **handle, uint16_t port);
 
 // Get the next connection whose handshake is through, waiting up to timeout for one. The peer may
-// have closed or reset it again already, which reading or writing it will tell.
+// have closed or reset it again already, which reading or writing it will tell. Returns
+// ERR_CHANNEL_CLOSED once the listener is closed, also to threads that are waiting by then.
 status_t tcp_accept_timeout(tcp_socket_t *listen_socket, tcp_socket_t **accept_socket, lk_time_t timeout);
 status_t tcp_close(tcp_socket_t *socket);
 

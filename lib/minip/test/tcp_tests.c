@@ -1367,6 +1367,42 @@ static bool answer_probe(void) {
     END_TEST;
 }
 
+static int accept_worker(void *arg) {
+    tcp_socket_t *conn = NULL;
+    return tcp_accept((tcp_socket_t *)arg, &conn);
+}
+
+/* Threads that wait for a connection find out when the listener is closed. */
+static bool close_wakes_accept(void) {
+    BEGIN_TEST;
+
+    tcp_socket_t *listener = NULL;
+    ASSERT_EQ(NO_ERROR, tcp_open_listen(&listener, TCP_TEST_PORT_BASE + 29), "");
+    tcp_socket_ref(listener);
+
+    thread_t *threads[3];
+    for (uint i = 0; i < countof(threads); i++) {
+        threads[i] = thread_create("tcp test accept", &accept_worker, listener, DEFAULT_PRIORITY,
+                                   DEFAULT_STACK_SIZE);
+        thread_resume(threads[i]);
+    }
+    thread_sleep(20);
+    EXPECT_EQ(NO_ERROR, tcp_close(listener), "");
+
+    for (uint i = 0; i < countof(threads); i++) {
+        int ret = 0;
+        EXPECT_EQ(NO_ERROR, thread_join(threads[i], &ret, 5000), "still waiting");
+        EXPECT_EQ(ERR_CHANNEL_CLOSED, ret, "");
+    }
+
+    /* and one that comes too late does not wait at all */
+    tcp_socket_t *conn = NULL;
+    EXPECT_EQ(ERR_CHANNEL_CLOSED, tcp_accept_timeout(listener, &conn, 5000), "");
+    tcp_socket_unref(listener);
+
+    END_TEST;
+}
+
 /* Connections queue up while nobody accepts them, and are handed out in order. */
 static bool accept_backlog(void) {
     BEGIN_TEST;
@@ -1607,5 +1643,6 @@ RUN_TEST(accept_backlog)
 RUN_TEST(accept_after_handshake)
 RUN_TEST(accept_queue_full)
 RUN_TEST(close_with_backlog)
+RUN_TEST(close_wakes_accept)
 RUN_TEST(ipv4_input_validation)
 END_TEST_CASE(tcp_tests)
