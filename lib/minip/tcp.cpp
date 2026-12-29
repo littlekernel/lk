@@ -88,7 +88,7 @@ typedef struct tcp_socket {
     /* rx */
     uint32_t rx_win_size;
     uint32_t rx_win_low;
-    uint32_t rx_win_high;
+    uint32_t rx_win_high; // one past the last sequence we have offered to take
     struct list_node rx_queue; // pktbufs sorted by p->seq, the in-order run at the head
     uint32_t rx_contig_bytes;  // unread in-order payload bytes at the head of rx_queue
     uint32_t rx_ooo_count;     // pktbufs queued beyond the in-order run
@@ -873,7 +873,7 @@ bool tcp_input(netif_t *netif, pktbuf_t *p, uint32_t src_ip, uint32_t dst_ip) {
 
             /* remember their sequence */
             accept_socket->rx_win_low = header->seq_num + 1;
-            accept_socket->rx_win_high = accept_socket->rx_win_low + accept_socket->rx_win_size - 1;
+            accept_socket->rx_win_high = accept_socket->rx_win_low + accept_socket->rx_win_size;
 
             /* it can be accepted once they ack our SYN */
             accept_queue_add(s, accept_socket);
@@ -952,7 +952,7 @@ bool tcp_input(netif_t *netif, pktbuf_t *p, uint32_t src_ip, uint32_t dst_ip) {
 
             // remember their sequence
             s->rx_win_low = header->seq_num + 1;
-            s->rx_win_high = s->rx_win_low + s->rx_win_size - 1;
+            s->rx_win_high = s->rx_win_low + s->rx_win_size;
 
             s->tx_win_low++;
             s->tx_win_high = s->tx_win_low + header->win_size;
@@ -1126,7 +1126,7 @@ static void handle_reset(tcp_socket_t *s, uint32_t sequence, bool has_ack, uint3
 
     if (sequence == s->rx_win_low) {
         tcp_abort(s);
-    } else if (SEQUENCE_GT(sequence, s->rx_win_low) && SEQUENCE_LTE(sequence, s->rx_win_high)) {
+    } else if (SEQUENCE_GT(sequence, s->rx_win_low) && SEQUENCE_LT(sequence, s->rx_win_high)) {
         /* A guess, or a real one that overtook data. Ack what we have: a peer
          * without the connection answers with a reset at just that sequence. */
         tcp_socket_send(s, NULL, 0, PKT_ACK, NULL, 0, s->tx_highest_seq);
@@ -1159,10 +1159,10 @@ static bool handle_data(tcp_socket_t *s, pktbuf_t *p, uint32_t sequence) {
         sequence = s->rx_win_low;
     }
 
-    /* trim the tail to the right (inclusive) edge of the advertised window */
+    /* trim the tail to the right edge of the advertised window */
     uint32_t seq_end = sequence + p->dlen; /* one past the last byte */
-    if (SEQUENCE_GT(seq_end, s->rx_win_high + 1)) {
-        uint32_t excess = seq_end - (s->rx_win_high + 1);
+    if (SEQUENCE_GT(seq_end, s->rx_win_high)) {
+        uint32_t excess = seq_end - s->rx_win_high;
         if (excess >= p->dlen) {
             /* entirely beyond the window */
             send_ack(s);
@@ -1410,7 +1410,7 @@ static status_t tcp_send(ipv4_addr_t dest_ip, uint16_t dest_port, ipv4_addr_t sr
 static uint16_t tcp_advertised_window(tcp_socket_t *s) {
     DEBUG_ASSERT(is_mutex_held(&s->lock));
 
-    uint32_t rx_win_high = s->rx_win_low + s->rx_win_size - s->rx_contig_bytes - 1;
+    uint32_t rx_win_high = s->rx_win_low + s->rx_win_size - s->rx_contig_bytes;
 
     LTRACEF("rx_win_low %u rx_win_size %u unread %u, new win high %u\n",
             s->rx_win_low, s->rx_win_size, s->rx_contig_bytes, rx_win_high);

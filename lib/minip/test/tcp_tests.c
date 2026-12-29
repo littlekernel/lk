@@ -1011,6 +1011,34 @@ static status_t peer_send(uint16_t peer_port, uint16_t port, uint16_t flags, uin
     return testnetif_inject(&f, sizeof(f));
 }
 
+/* A data segment of len zeros, too large for the stack */
+static status_t peer_send_data(uint16_t peer_port, uint16_t port, uint32_t seq, uint32_t ack,
+                               size_t len) {
+    struct inject_frame *f = (struct inject_frame *)calloc(1, sizeof(*f) + len);
+    if (!f) {
+        return ERR_NO_MEMORY;
+    }
+    build_tcp_frame_ack(f, IPV4(10, 99, 0, 99), peer_port, port, 0x18 /* PSH|ACK */, seq, ack);
+
+    /* zeros add nothing to the checksums, the length does */
+    f->ip.len = htons(sizeof(f->ip) + sizeof(f->tcp) + len);
+    f->ip.chksum = 0;
+    f->ip.chksum = ~ones_sum16(0, &f->ip, sizeof(f->ip));
+    ipv4_pseudo_header_t pheader = {
+        .source_addr = f->ip.src_addr,
+        .dest_addr = f->ip.dst_addr,
+        .zero = 0,
+        .protocol = IP_PROTO_TCP,
+        .tcp_length = htons(sizeof(f->tcp) + len),
+    };
+    f->tcp.checksum = 0;
+    f->tcp.checksum = cksum_pheader(&pheader, &f->tcp, sizeof(f->tcp) + len);
+
+    status_t err = testnetif_inject(f, sizeof(*f) + len);
+    free(f);
+    return err;
+}
+
 /* The peer connects to port, which is being listened on, with a SYN at seq. Our side's initial
  * sequence is returned in iss. Leaves the capture ring empty. */
 static bool peer_connect(tcp_socket_t *listener, uint16_t peer_port, uint16_t port, uint32_t seq,
@@ -1487,6 +1515,58 @@ static bool window_taken_back(void) {
     END_TEST;
 }
 
+/* The window we offer is what we take, to the byte, and reads zero once it is used up. */
+static bool receive_window_edge(void) {
+    BEGIN_TEST;
+
+    const uint16_t port = TCP_TEST_PORT_BASE + 32;
+    const uint16_t peer_port = 4409;
+    tcp_socket_t *listener = NULL;
+    ASSERT_EQ(NO_ERROR, tcp_open_listen(&listener, port), "");
+    tcp_socket_t *conn = NULL;
+    uint32_t iss = 0;
+    ASSERT_TRUE(peer_connect(listener, peer_port, port, 700, &conn, &iss), "");
+
+    /* have it tell us the window, by way of an empty segment that is late */
+    struct inject_frame ack;
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x10 /* ACK */, 700, iss + 1), "");
+    ASSERT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x10 /* ACK */, 2000, &ack), "");
+    const uint32_t end = 701 + ntohs(ack.tcp.win_size);
+
+    /* a reset right behind the window is ignored, one at the end of it is not */
+    peer_start();
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x04 /* RST */, end, 0), "");
+    EXPECT_EQ(NO_ERROR, peer_send(1, port, 0x10 /* ACK */, 0, 1), "");
+    ASSERT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x04 /* RST */, 2000, NULL), "");
+    EXPECT_EQ(0U, count_tcp_frames(testnetif_peer_mac(), 0x10 /* ACK */, NULL), "outside");
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x04 /* RST */, end - 1, 0), "");
+    EXPECT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x10 /* ACK */, 2000, NULL), "inside");
+
+    /* fill it, and then try one more byte, like some do to probe a closed window */
+    uint32_t seq = 701;
+    while (seq != end) {
+        const size_t len = MIN(end - seq, 1000U);
+        EXPECT_EQ(NO_ERROR, peer_send_data(peer_port, port, seq, iss + 1, len), "");
+        seq += len;
+    }
+    EXPECT_EQ(NO_ERROR, peer_send(1, port, 0x10 /* ACK */, 0, 2), "");
+    for (uint i = 0; i < 2; i++) {
+        thread_sleep(100);
+        peer_start();
+        EXPECT_EQ(NO_ERROR, peer_send_data(peer_port, port, end, iss + 1, 1), "");
+        ASSERT_TRUE(wait_for_tcp_frame(testnetif_peer_mac(), 0x10 /* ACK */, 2000, &ack), "");
+        EXPECT_EQ(end, ntohl(ack.tcp.ack_num), "");
+        EXPECT_EQ(0U, ntohs(ack.tcp.win_size), "");
+    }
+
+    EXPECT_EQ(NO_ERROR, peer_send(peer_port, port, 0x04 /* RST */, end, 0), "");
+    EXPECT_EQ(NO_ERROR, tcp_close(conn), "");
+    EXPECT_EQ(NO_ERROR, tcp_close(listener), "");
+    testnetif_configure(NULL);
+
+    END_TEST;
+}
+
 /* Connections queue up while nobody accepts them, and are handed out in order. */
 static bool accept_backlog(void) {
     BEGIN_TEST;
@@ -1725,6 +1805,7 @@ RUN_TEST(zero_window_probe)
 RUN_TEST(zero_window_fin)
 RUN_TEST(window_taken_back)
 RUN_TEST(answer_probe)
+RUN_TEST(receive_window_edge)
 RUN_TEST(accept_backlog)
 RUN_TEST(accept_after_handshake)
 RUN_TEST(accept_queue_full)
