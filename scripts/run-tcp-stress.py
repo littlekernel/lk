@@ -126,7 +126,7 @@ def dhcp_server():
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, IF.encode())
-    s.bind(('', 67))
+    s.bind(('255.255.255.255', 67))     # a client without an address can only broadcast
     host, guest = socket.inet_aton(HOST), socket.inet_aton(GUEST)
     while True:
         d, _ = s.recvfrom(2048)
