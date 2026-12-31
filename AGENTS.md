@@ -446,7 +446,8 @@ LK_HEAP_IMPLEMENTATION ?= miniheap
 
 #### Virtual Memory Usage
 
-Architectures with MMU set `WITH_KERNEL_VM ?= 1` in `arch/*/rules.mk`:
+Architectures with an MMU turn on `WITH_KERNEL_VM` in `arch/*/rules.mk`. Only arm and riscv use
+`?=`, so only there can a project or platform turn it off:
 
 - Enables `kernel/vm` instead of `kernel/novm`
 - Requires `KERNEL_ASPACE_BASE/SIZE` and `USER_ASPACE_BASE/SIZE` definitions
