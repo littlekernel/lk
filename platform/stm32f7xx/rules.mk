@@ -42,6 +42,7 @@ GLOBAL_DEFINES += \
 
 MODULE_SRCS += \
 	$(LOCAL_DIR)/debug.c \
+	$(LOCAL_DIR)/dma.c \
 	$(LOCAL_DIR)/eth.c \
 	$(LOCAL_DIR)/flash.c \
 	$(LOCAL_DIR)/gpio.c \
@@ -72,5 +73,7 @@ MODULE_DEPS += \
 	lib/cbuf
 
 MODULE_WEAK_DEPS += lib/minip
+
+MODULE_OPTIONS := test
 
 include make/module.mk
