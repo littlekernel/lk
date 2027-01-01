@@ -226,7 +226,7 @@ static void usbc_int_handler_impl(void) {
     if (ints & USB_INTS_SETUP_REQ_BITS) {
         // Setup packet has been written to DPRAM setup_packet
         union usb_callback_args args;
-        args.setup = (struct usb_setup *)usb_dpram->setup_packet;
+        args.setup = (struct usb_setup_packet *)usb_dpram->setup_packet;
         LTRACEF("setup bmReq=0x%02x bReq=0x%02x wValue=0x%04x wIndex=0x%04x wLen=%u\n",
                 args.setup->request_type, args.setup->request,
                 args.setup->value, args.setup->index, args.setup->length);

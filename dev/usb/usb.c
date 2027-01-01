@@ -198,7 +198,7 @@ status_t usbc_callback(usb_callback_op_t op, const union usb_callback_args *args
     /* start looking for specific things to handle */
     if (op == USB_CB_SETUP_MSG) {
         bool setup_handled = false;
-        const struct usb_setup *setup = args->setup;
+        const struct usb_setup_packet *setup = args->setup;
         DEBUG_ASSERT(setup);
         LTRACEF("SETUP: req_type=%#x req=%#x value=%#x index=%#x len=%#x\n",
                 setup->request_type, setup->request, setup->value, setup->index, setup->length);

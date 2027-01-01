@@ -78,7 +78,7 @@
 #define HIDPHYSICAL                 0x23
 
 /* general USB defines */
-struct usb_setup {
+struct usb_setup_packet {
     uint8_t request_type;
     uint8_t request;
     uint16_t value;

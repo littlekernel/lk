@@ -153,7 +153,7 @@ void HAL_PCD_SetupStageCallback(PCD_HandleTypeDef *hpcd) {
     //LTRACE_ENTRY;
 
     union usb_callback_args args;
-    args.setup = (struct usb_setup *)hpcd->Setup;
+    args.setup = (struct usb_setup_packet *)hpcd->Setup;
 
     usbc_callback(USB_CB_SETUP_MSG, &args);
     usbc.do_resched = true;

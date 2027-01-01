@@ -141,7 +141,7 @@ static status_t usb_register_cb(
         chan->usb_online = true;
     } else if (op == USB_CB_SETUP_MSG) {
         static uint8_t buf[EP0_MTU];
-        const struct usb_setup *setup = args->setup;
+        const struct usb_setup_packet *setup = args->setup;
         // NB: The host might send us some modem commands here. Since we're not a
         // real modem, we're probably okay to drop them on the floor and reply with
         // an acknowledgement.

@@ -115,7 +115,7 @@ static void ep0_irq(void) {
     if (status & USB_DEV_EP0_OUT_PKTRDY) {
         LTRACEF("pktrdy\n");
 
-        uchar buf[sizeof(struct usb_setup)];
+        uchar buf[sizeof(struct usb_setup_packet)];
         ulong avail = sizeof(buf);
 
         if (USBEndpointDataGet(USB0_BASE, USB_EP_0, buf, &avail) < 0 || avail != sizeof(buf)) {

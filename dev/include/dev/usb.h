@@ -36,7 +36,7 @@ typedef enum {
 
 /* setup arg is valid during CB_SETUP_MSG */
 union usb_callback_args {
-    const struct usb_setup *setup;
+    const struct usb_setup_packet *setup;
 };
 
 typedef status_t (*usb_callback_t)(void *cookie, usb_callback_op_t op, const union usb_callback_args *args);
