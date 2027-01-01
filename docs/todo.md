@@ -247,11 +247,17 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 
 ## Platforms / ports
 
+- Redo the usb device stack (dev/usb, 2008 vintage); what is known to be wrong with it:
+    - CLEAR_FEATURE(ENDPOINT_HALT) and a repeated SET_CONFIGURATION are acked without resetting the data toggles, so the next packet can get lost; SET_FEATURE(ENDPOINT_HALT) and endpoint GET_STATUS do nothing. Needs a halt call in dev/usbc.h
+    - unknown descriptors are left unanswered, a 5s timeout at the host unless the controller driver stalls them like dwc2 does
+    - requests it has answered still go to the class callbacks (SET_CONFIGURATION, GET_STATUS, ...), and cdcserial answers again
+    - answers a device qualifier on full speed only controllers, which makes linux warn about the speed
+    - cdcserial_read() queues a write; device class 0xff on the stm32f7 targets keeps linux from binding interface drivers
 - stm32f7: make stm32f746g-disco the cortex-m test board, with register level drivers in place of the 2015 ST HAL
     - tcp does ~5MB/s each way on a 100Mbit link: 2 segments in flight (TCP_TX_MAX_PKTBUFS) with a 64 pktbuf pool
     - every 4th or so of a burst of connects waits a second for its SYN to be repeated, with an accept backlog of 4
     - run-tcp-stress.py only starts qemu guests: let it run its client scenarios against a board
-    - DWC2 usb driver (device first, host later); SDMMC host driver on top of the sdmmc branch
+    - host mode for dev/usb/dwc2, and its high speed side (OTG_HS with the ULPI phy); SDMMC host driver on top of the sdmmc branch
     - uart, gpio, rcc, flash, sdram, ltdc off the HAL last; stm32746g-eval2 needs a run on the board
     - code runs from the ITCM flash alias, which bypasses the icache: measure it against the AXI one
 - Find an M55 board (mps3 an547 under qemu covers the core)

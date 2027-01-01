@@ -19,8 +19,6 @@ MODULE_SRCS += \
     $(LOCAL_DIR)/Src/stm32f7xx_hal_flash_ex.c \
     $(LOCAL_DIR)/Src/stm32f7xx_hal_gpio.c \
     $(LOCAL_DIR)/Src/stm32f7xx_hal_ltdc.c \
-    $(LOCAL_DIR)/Src/stm32f7xx_hal_pcd.c \
-    $(LOCAL_DIR)/Src/stm32f7xx_hal_pcd_ex.c \
     $(LOCAL_DIR)/Src/stm32f7xx_hal_pwr.c \
     $(LOCAL_DIR)/Src/stm32f7xx_hal_pwr_ex.c \
     $(LOCAL_DIR)/Src/stm32f7xx_hal_rcc.c \
@@ -30,8 +28,7 @@ MODULE_SRCS += \
     $(LOCAL_DIR)/Src/stm32f7xx_hal_spi.c \
     $(LOCAL_DIR)/Src/stm32f7xx_hal_sram.c \
     $(LOCAL_DIR)/Src/stm32f7xx_hal_uart.c \
-    $(LOCAL_DIR)/Src/stm32f7xx_ll_fmc.c \
-    $(LOCAL_DIR)/Src/stm32f7xx_ll_usb.c
+    $(LOCAL_DIR)/Src/stm32f7xx_ll_fmc.c
 
 MODULE_COMPILEFLAGS += -Wno-error -Wno-shadow
 

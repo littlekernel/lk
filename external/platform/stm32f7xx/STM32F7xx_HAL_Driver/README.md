@@ -21,7 +21,7 @@ decade behind.
   - `lk_hal.c`: an LK-authored file inside the vendor tree that overrides
     `HAL_GetTick`/`HAL_Delay` in terms of LK's `current_time()`.
   - `Inc/stm32f7xx_hal_uart.h`: overrun handling (`4895ead73`).
-  - `Inc/stm32f7xx_hal_conf.h`: ethernet and QSPI modules turned off.
+  - `Inc/stm32f7xx_hal_conf.h`: ethernet, QSPI and USB modules turned off.
   - `Inc/stm32f7xx_hal_nand.h`, `Inc/stm32f7xx_hal_rcc.h`: warning fixes.
   - `Src/stm32f7xx_hal_uart.c`: the wait for `USART_ISR_REACK` is compiled only
     where the device header defines that bit; the F74x and F75x do not have it.
@@ -33,7 +33,7 @@ decade behind.
 
 Frozen, and on its way out: `platform/stm32f7xx` is moving to drivers written
 against the registers in `../CMSIS`, and a module here goes once nothing calls
-it. The ethernet and QSPI drivers there are already done. Do not update this HAL or
+it. The ethernet, QSPI and USB drivers there are already done. Do not update this HAL or
 add users of it.
 
 Newer STM32 ports should not copy this arrangement. `platform/stm32f0xx` and

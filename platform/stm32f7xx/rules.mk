@@ -49,7 +49,7 @@ MODULE_SRCS += \
 	$(LOCAL_DIR)/init.c \
 	$(LOCAL_DIR)/timer.c \
 	$(LOCAL_DIR)/uart.c \
-	$(LOCAL_DIR)/usbc.c \
+	$(LOCAL_DIR)/usb.cpp \
 	$(LOCAL_DIR)/vectab.c \
 	$(LOCAL_DIR)/sdram.c \
 	$(LOCAL_DIR)/qspi.cpp
@@ -69,6 +69,7 @@ MODULE_DEPS += \
 	arch/arm/arm-m/systick \
 	dev/gpio \
 	dev/usb \
+	dev/usb/dwc2 \
 	lib/bio \
 	lib/cbuf
 
