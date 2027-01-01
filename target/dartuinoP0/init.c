@@ -283,7 +283,8 @@ void target_eth_gpio_init(void) {
     HAL_GPIO_Init(GPIOG, &GPIO_InitStructure);
 }
 
-void HAL_QSPI_MspInit(QSPI_HandleTypeDef *hqspi) {
+/* called by qspi_flash_init() */
+void target_qspi_gpio_init(void) {
     GPIO_InitTypeDef GPIO_InitStruct;
 
     /*##-1- Enable peripherals and GPIO Clocks #################################*/

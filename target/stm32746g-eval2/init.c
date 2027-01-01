@@ -253,7 +253,8 @@ void stm_sdram_GPIO_init(void) {
     HAL_GPIO_Init(GPIOI, &gpio_init_structure);
 }
 
-void HAL_QSPI_MspInit(QSPI_HandleTypeDef *hqspi) {
+/* called by qspi_flash_init() */
+void target_qspi_gpio_init(void) {
     GPIO_InitTypeDef GPIO_InitStruct;
 
     /*##-1- Enable peripherals and GPIO Clocks #################################*/

@@ -251,7 +251,7 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
     - tcp does ~5MB/s each way on a 100Mbit link: 2 segments in flight (TCP_TX_MAX_PKTBUFS) with a 64 pktbuf pool
     - every 4th or so of a burst of connects waits a second for its SYN to be repeated, with an accept backlog of 4
     - run-tcp-stress.py only starts qemu guests: let it run its client scenarios against a board
-    - qspi driver rewrite; DWC2 usb driver (device first, host later); SDMMC host driver on top of the sdmmc branch
+    - DWC2 usb driver (device first, host later); SDMMC host driver on top of the sdmmc branch
     - uart, gpio, rcc, flash, sdram, ltdc off the HAL last; stm32746g-eval2 needs a run on the board
     - code runs from the ITCM flash alias, which bypasses the icache: measure it against the AXI one
 - Find an M55 board (mps3 an547 under qemu covers the core)

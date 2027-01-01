@@ -18,20 +18,14 @@ decade behind.
   matches ST's formatting any more, so a stock drop produces a whole-tree
   diff and there is no useful three way merge.
 - Several independent functional changes are carried in-tree on top of that:
-  - `Inc/stm32f7xx_hal_qspi.h` / `Src/stm32f7xx_hal_qspi.c`: the
-    `QSPI_CommandTypeDef` parameters were made const and the
-    `HAL_QSPI_AutoPolling*` contract was changed so the caller sets `NbData`
-    (`05cd5e979`, also kept as `platform/stm32f7xx/patch/qspi_const.patch`),
-    plus tracing and a controller reset (`7d06370f7`).
   - `lk_hal.c`: an LK-authored file inside the vendor tree that overrides
     `HAL_GetTick`/`HAL_Delay` in terms of LK's `current_time()`.
   - `Inc/stm32f7xx_hal_uart.h`: overrun handling (`4895ead73`).
-  - `Inc/stm32f7xx_hal_conf.h`: ethernet module turned off.
+  - `Inc/stm32f7xx_hal_conf.h`: ethernet and QSPI modules turned off.
   - `Inc/stm32f7xx_hal_nand.h`, `Inc/stm32f7xx_hal_rcc.h`: warning fixes.
   - `Src/stm32f7xx_hal_uart.c`: the wait for `USART_ISR_REACK` is compiled only
     where the device header defines that bit; the F74x and F75x do not have it.
-- Many HAL call sites depend on it: `platform/stm32f7xx` (notably
-  `qspi.c`, which is written against the *modified* QSPI API) and the three
+- Many HAL call sites depend on it: `platform/stm32f7xx` and the three
   targets that use this platform (`stm32f746g-disco`, `stm32746g-eval2`,
   `dartuinoP0`).
 
@@ -39,7 +33,7 @@ decade behind.
 
 Frozen, and on its way out: `platform/stm32f7xx` is moving to drivers written
 against the registers in `../CMSIS`, and a module here goes once nothing calls
-it. `platform/stm32f7xx/eth.cpp` is the first of those. Do not update this HAL or
+it. The ethernet and QSPI drivers there are already done. Do not update this HAL or
 add users of it.
 
 Newer STM32 ports should not copy this arrangement. `platform/stm32f0xx` and

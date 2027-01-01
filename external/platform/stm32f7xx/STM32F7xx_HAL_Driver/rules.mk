@@ -23,7 +23,6 @@ MODULE_SRCS += \
     $(LOCAL_DIR)/Src/stm32f7xx_hal_pcd_ex.c \
     $(LOCAL_DIR)/Src/stm32f7xx_hal_pwr.c \
     $(LOCAL_DIR)/Src/stm32f7xx_hal_pwr_ex.c \
-    $(LOCAL_DIR)/Src/stm32f7xx_hal_qspi.c \
     $(LOCAL_DIR)/Src/stm32f7xx_hal_rcc.c \
     $(LOCAL_DIR)/Src/stm32f7xx_hal_rcc_ex.c \
     $(LOCAL_DIR)/Src/stm32f7xx_hal_rng.c \
