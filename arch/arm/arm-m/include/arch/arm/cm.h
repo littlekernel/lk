@@ -42,6 +42,8 @@
 #error "unknown cortex-m core"
 #endif
 
+__BEGIN_CDECLS
+
 /* registers dealing with the cycle counter */
 #define DWT_CTRL   (0xE0001000)
 #define DWT_CYCCNT (0xE0001004)
@@ -221,5 +223,7 @@ void _securefault(void);
 void _svc(void);
 void _pendsv(void);
 void _systick(void);
+
+__END_CDECLS
 
 #endif
