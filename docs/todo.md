@@ -231,6 +231,13 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 
 ## Testing
 
+- Split the unit tests into ones that touch the hardware and generic algorithmic ones
+    - everything still compiles on every architecture where it makes sense; hardware ones (kernel, arch, atomics, libc string, heap, flash, timing) also run on each unique cpu or board; generic ones (fat, ext2, rofs, partition, cmdline, irc, lib/term, most of libcpp and lktl) only need to run on the big qemu targets
+    - keep minip with the hardware ones: its limits scale with the pktbuf pool, so small boards take different paths
+    - not keyed on LK_EMBEDDED alone (it also covers zynq); it can pick the default, with a make variable to override
+    - module.mk matches `test` with findstring, so an option named e.g. `test_generic` would also turn on `test`
+    - open: how to compile the generic ones for small boards whose flash cannot hold them (build without linking, or one big cortex-m project with all of them)
+    - on stm32f746g-disco test modules are ~440KB before linking in a 643KB image, fs ones ~130KB; fat_ram needs 2.5KB of shell stack, bio 1.7KB
 - lib/norfs/test unreachable
 - fibo and mem_test could be unit tests; disktest console only
 
