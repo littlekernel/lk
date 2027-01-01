@@ -19,7 +19,7 @@ GLOBAL_DEFINES += \
     PLL_N_VALUE=336 \
     PLL_P_VALUE=2 \
 \
-    PKTBUF_POOL_SIZE=16
+    PKTBUF_POOL_SIZE=64
 
 # The filesystem unit tests need about 2.5KB of stack
 GLOBAL_DEFINES += SHELL_STACK_SIZE=4096
