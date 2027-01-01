@@ -162,12 +162,6 @@ typedef struct tcp_socket {
 #define TCP_RX_OOO_CAP        MAX(2, MIN(8, PKTBUF_POOL_SIZE / 32))
 #define TCP_RX_COALESCE_SIZE  (128)
 
-/* Sent data stays queued in pktbufs too (each holding one segment's payload
- * behind PKTBUF_MAX_HDR of headroom), bounded both by bytes and by a pktbuf
- * count scaled off the pool size.
- */
-#define TCP_TX_MAX_PKTBUFS    MAX(2, MIN(8, PKTBUF_POOL_SIZE / 32))
-
 /* Connections a listener holds for tcp_accept(), handshakes under way
  * included. Each may fill its receive window while it waits, hence the
  * pool size again.

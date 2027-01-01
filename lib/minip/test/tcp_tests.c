@@ -31,6 +31,14 @@
 
 #define TRANSFER_CHUNK 1000
 
+/* A fast retransmit takes the lost segment plus three behind it to dup-ack.
+ * A small pktbuf pool keeps fewer than that in flight, which leaves every
+ * loss to the retransmit timer.
+ */
+static bool can_fast_retransmit(void) {
+    return TCP_TX_MAX_PKTBUFS >= 4;
+}
+
 /* deterministic pattern both ends can generate */
 static void fill_pattern(uint8_t *buf, size_t len, uint32_t seed) {
     for (size_t i = 0; i < len; i++) {
@@ -567,6 +575,11 @@ static bool close_with_unacked_data(void) {
 static bool fast_retransmit(void) {
     BEGIN_TEST;
 
+    if (!can_fast_retransmit()) {
+        unittest_printf("pktbuf pool too small; skipping\n");
+        END_TEST;
+    }
+
     testnetif_get();
 
     const uint16_t port = TCP_TEST_PORT_BASE + 10;
@@ -710,8 +723,10 @@ static bool congestion_window(void) {
 
     tcp_socket_stats_t after;
     tcp_get_socket_stats(res.sock, &after);
-    EXPECT_EQ(1U, after.fast_retransmits, "the loss should be recovered from dupacks");
-    EXPECT_EQ(0U, after.retransmits, "and not from the retransmit timer");
+    if (can_fast_retransmit()) {
+        EXPECT_EQ(1U, after.fast_retransmits, "the loss should be recovered from dupacks");
+        EXPECT_EQ(0U, after.retransmits, "and not from the retransmit timer");
+    }
     EXPECT_LT(after.ssthresh, opened.cwnd, "the loss should have set a threshold below it");
     EXPECT_GE(after.ssthresh, 2 * after.mss, "but never below two segments");
     EXPECT_LE(after.cwnd, opened.cwnd, "and the window should have come back down");

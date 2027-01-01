@@ -18,6 +18,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <lib/minip/netif.h>
+#include <lib/pktbuf.h>
 
 __BEGIN_CDECLS
 
@@ -155,6 +156,12 @@ void udp_input(netif_t *netif, pktbuf_t *p, uint32_t src_ip);
 
 // console command backend (tcp.cpp), registered by lk_console.c
 int cmd_tcp(int argc, const console_cmd_args *argv);
+
+/* Sent data stays queued in pktbufs (each holding one segment's payload
+ * behind PKTBUF_MAX_HDR of headroom), bounded both by bytes and by a pktbuf
+ * count scaled off the pool size.
+ */
+#define TCP_TX_MAX_PKTBUFS    MAX(2, MIN(8, PKTBUF_POOL_SIZE / 32))
 
 /* Per socket counters and estimator state. Nothing in the stack acts on
  * these; they are what the unit tests and the console read to see what
