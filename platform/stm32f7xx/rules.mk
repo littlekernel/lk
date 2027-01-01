@@ -43,7 +43,7 @@ GLOBAL_DEFINES += \
 MODULE_SRCS += \
 	$(LOCAL_DIR)/debug.c \
 	$(LOCAL_DIR)/dma.c \
-	$(LOCAL_DIR)/eth.c \
+	$(LOCAL_DIR)/eth.cpp \
 	$(LOCAL_DIR)/flash.c \
 	$(LOCAL_DIR)/gpio.c \
 	$(LOCAL_DIR)/init.c \

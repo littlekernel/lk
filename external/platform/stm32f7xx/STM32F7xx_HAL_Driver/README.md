@@ -26,22 +26,21 @@ decade behind.
   - `lk_hal.c`: an LK-authored file inside the vendor tree that overrides
     `HAL_GetTick`/`HAL_Delay` in terms of LK's `current_time()`.
   - `Inc/stm32f7xx_hal_uart.h`: overrun handling (`4895ead73`).
-  - `Inc/stm32f7xx_hal_conf.h`: ETH phy configuration stripped (`45a76ea6c`).
+  - `Inc/stm32f7xx_hal_conf.h`: ethernet module turned off.
   - `Inc/stm32f7xx_hal_nand.h`, `Inc/stm32f7xx_hal_rcc.h`: warning fixes.
   - `Src/stm32f7xx_hal_uart.c`: the wait for `USART_ISR_REACK` is compiled only
     where the device header defines that bit; the F74x and F75x do not have it.
-- Roughly 300 HAL call sites depend on it: `platform/stm32f7xx` (notably
+- Many HAL call sites depend on it: `platform/stm32f7xx` (notably
   `qspi.c`, which is written against the *modified* QSPI API) and the three
   targets that use this platform (`stm32f746g-disco`, `stm32746g-eval2`,
   `dartuinoP0`).
 
 ## Policy
 
-Frozen. It builds and boots, and the projects using it are in CI. Updating it
-means re-deriving every change above by hand and porting `qspi.c` back to the
-stock QSPI signatures — treat that as its own project, and only take it on if
-a new feature actually needs a newer HAL (SDMMC is the likely trigger, since
-no STM32 platform in the tree has an SD driver).
+Frozen, and on its way out: `platform/stm32f7xx` is moving to drivers written
+against the registers in `../CMSIS`, and a module here goes once nothing calls
+it. `platform/stm32f7xx/eth.cpp` is the first of those. Do not update this HAL or
+add users of it.
 
 Newer STM32 ports should not copy this arrangement. `platform/stm32f0xx` and
 `platform/stm32h5xx` show the alternative: import the CMSIS device headers,

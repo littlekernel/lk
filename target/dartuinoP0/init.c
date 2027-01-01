@@ -119,7 +119,7 @@ void target_init(void) {
 
 #if WITH_LIB_MINIP
     uint8_t mac_addr[6];
-    gen_random_mac_address(mac_addr);
+    eth_get_unique_mac_address(mac_addr);
     eth_init(mac_addr, PHY_KSZ8721);
 #endif
 
@@ -244,13 +244,8 @@ void stm_sdram_GPIO_init(void) {
 }
 
 
-/**
-  * @brief  Initializes the ETH MSP.
-  * @param  heth: ETH handle
-  * @retval None
-  */
-/* called back from the HAL_ETH_Init routine */
-void HAL_ETH_MspInit(ETH_HandleTypeDef *heth) {
+/* called by eth_init() */
+void target_eth_gpio_init(void) {
     GPIO_InitTypeDef GPIO_InitStructure;
 
     /* Enable GPIOs clocks */

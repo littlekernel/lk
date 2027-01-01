@@ -15,13 +15,20 @@ __BEGIN_CDECLS
 
 /* ethernet driver public api */
 typedef enum {
-    PHY_LAN8742A,     // Microchip.
-    PHY_DP83848,      // Texas Instruments.
-    PHY_KSZ8721,      // Micrel
+    PHY_LAN8742A,     // Microchip, RMII
+    PHY_DP83848,      // Texas Instruments, MII
+    PHY_KSZ8721,      // Micrel, RMII
 } eth_phy_itf;
 
-struct pktbuf;
+/* Start the ethernet controller and register it with minip. Does not wait for a link: the
+ * driver follows the cable from a thread of its own. */
+status_t eth_init(const uint8_t mac_addr[6], eth_phy_itf eth_phy);
 
-status_t eth_init(const uint8_t *mac_addr, eth_phy_itf eth_phy);
+/* A locally administered address made from the chip's unique id, so a board keeps its address,
+ * and its dhcp lease, across resets. */
+void eth_get_unique_mac_address(uint8_t mac_addr[6]);
+
+/* Implemented by the target: route the pins to the controller. */
+void target_eth_gpio_init(void);
 
 __END_CDECLS

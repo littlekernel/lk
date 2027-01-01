@@ -15,7 +15,6 @@ MODULE_SRCS += \
     $(LOCAL_DIR)/Src/stm32f7xx_hal.c \
     $(LOCAL_DIR)/Src/stm32f7xx_hal_cortex.c \
     $(LOCAL_DIR)/Src/stm32f7xx_hal_dma.c \
-    $(LOCAL_DIR)/Src/stm32f7xx_hal_eth.c \
     $(LOCAL_DIR)/Src/stm32f7xx_hal_flash.c \
     $(LOCAL_DIR)/Src/stm32f7xx_hal_flash_ex.c \
     $(LOCAL_DIR)/Src/stm32f7xx_hal_gpio.c \
