@@ -7,7 +7,10 @@
  */
 #pragma once
 
+#include <lk/compiler.h>
 #include <stdint.h>
+
+__BEGIN_CDECLS
 
 typedef enum {
     DMA_CHANNEL_1 = 1,
@@ -69,3 +72,4 @@ void dma_transfer_start(dma_channel_t chan,
  */
 void dma_wait(dma_channel_t chan);
 
+__END_CDECLS

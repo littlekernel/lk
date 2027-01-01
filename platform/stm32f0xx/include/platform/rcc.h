@@ -7,11 +7,14 @@
  */
 #pragma once
 
+#include <lk/compiler.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <sys/types.h>
 
 #include <stm32f0xx.h>
+
+__BEGIN_CDECLS
 
 enum {
     STM32_RCC_REG_AHB = 0,
@@ -80,3 +83,5 @@ typedef enum {
 
 void stm32_rcc_set_enable(stm32_rcc_clk_t clock, bool enable);
 void stm32_rcc_set_reset(stm32_rcc_clk_t clock, bool reset);
+
+__END_CDECLS

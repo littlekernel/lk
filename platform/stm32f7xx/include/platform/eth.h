@@ -7,8 +7,11 @@
  */
 #pragma once
 
+#include <lk/compiler.h>
 #include <stdint.h>
 #include <sys/types.h>
+
+__BEGIN_CDECLS
 
 /* ethernet driver public api */
 typedef enum {
@@ -21,3 +24,4 @@ struct pktbuf;
 
 status_t eth_init(const uint8_t *mac_addr, eth_phy_itf eth_phy);
 
+__END_CDECLS

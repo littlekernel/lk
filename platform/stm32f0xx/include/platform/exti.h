@@ -1,7 +1,10 @@
 #pragma once
 
+#include <lk/compiler.h>
 #include <stdbool.h>
 #include <stm32f0xx.h>
+
+__BEGIN_CDECLS
 
 typedef enum {
 #ifdef SYSCFG_EXTICR1_EXTI0_PA
@@ -46,3 +49,4 @@ bool stm32_exti13_irq(void);
 bool stm32_exti14_irq(void);
 bool stm32_exti15_irq(void);
 
+__END_CDECLS

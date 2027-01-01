@@ -7,7 +7,10 @@
  */
 #pragma once
 
+#include <lk/compiler.h>
 #include <stdint.h>
+
+__BEGIN_CDECLS
 
 enum sdram_bus_width {
     SDRAM_BUS_WIDTH_8,
@@ -39,3 +42,4 @@ void stm_sdram_GPIO_init(void);
 
 uint8_t stm32_sdram_init(sdram_config_t *config);
 
+__END_CDECLS

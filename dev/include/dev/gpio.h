@@ -28,6 +28,10 @@
  */
 #pragma once
 
+#include <lk/compiler.h>
+
+__BEGIN_CDECLS
+
 enum gpio_flags {
     GPIO_INPUT      = (1 << 0),
     GPIO_OUTPUT     = (1 << 1),
@@ -48,3 +52,4 @@ int gpio_config(unsigned nr, unsigned flags);
 void gpio_set(unsigned nr, unsigned on);
 int gpio_get(unsigned nr);
 
+__END_CDECLS

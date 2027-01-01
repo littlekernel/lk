@@ -7,8 +7,12 @@
  */
 #pragma once
 
+#include <lk/compiler.h>
 #include <stm32f7xx.h>
+
+__BEGIN_CDECLS
 
 // Initialize the QSPI Flash device.
 status_t qspi_flash_init(size_t flash_size);
 
+__END_CDECLS

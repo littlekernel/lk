@@ -7,10 +7,13 @@
  */
 #pragma once
 
+#include <lk/compiler.h>
 #include <stdbool.h>
 #include <stdint.h>
 
 #include <stm32h5xx.h>
+
+__BEGIN_CDECLS
 
 /*
  * A clock is identified by which enable register it lives in and the bit
@@ -51,3 +54,5 @@ typedef enum {
 } stm32_rcc_clk_t;
 
 void stm32_rcc_set_enable(stm32_rcc_clk_t clock, bool enable);
+
+__END_CDECLS

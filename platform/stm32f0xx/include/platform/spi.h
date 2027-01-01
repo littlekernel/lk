@@ -7,9 +7,12 @@
  */
 #pragma once
 
+#include <lk/compiler.h>
 #include <sys/types.h>
 
 #include <stm32f0xx.h>
+
+__BEGIN_CDECLS
 
 typedef enum {
     SPI_PRESCALER_2 =   0 << 3,
@@ -88,3 +91,4 @@ void spi_init(spi_data_size_t data_size,
  */
 ssize_t spi_xfer(const void *tx_buf, void *rx_buf, size_t len);
 
+__END_CDECLS

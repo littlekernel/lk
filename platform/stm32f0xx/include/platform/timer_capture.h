@@ -7,11 +7,14 @@
  */
 #pragma once
 
+#include <lk/compiler.h>
 #include <lk/err.h>
 #include <kernel/spinlock.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stm32f0xx.h>
+
+__BEGIN_CDECLS
 
 #define STM32_TIMER_CAPTURE_CHAN_FLAG_ENABLE  (1 << 0)
 #define STM32_TIMER_CAPTURE_CHAN_FLAG_RISING  (1 << 1)
@@ -40,3 +43,4 @@ status_t stm32_timer_capture_setup(stm32_timer_capture_t *tc, int timer, uint16_
 
 uint64_t stm32_timer_capture_get_counter(stm32_timer_capture_t *tc);
 
+__END_CDECLS

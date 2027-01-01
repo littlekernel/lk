@@ -35,7 +35,10 @@
 #pragma once
 
 /* Includes ------------------------------------------------------------------*/
+#include <lk/compiler.h>
 #include <stm32f4xx.h>
+
+__BEGIN_CDECLS
 
 /** @addtogroup Utilities
   * @{
@@ -157,3 +160,5 @@ void  SDRAM_ReadBuffer(uint32_t* pBuffer, uint32_t uwReadAddress, uint32_t uwBuf
   */   
 
 /************************ (C) COPYRIGHT STMicroelectronics *****END OF FILE****/
+
+__END_CDECLS

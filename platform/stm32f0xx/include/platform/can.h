@@ -6,6 +6,8 @@
 
 #include <sys/types.h>
 
+__BEGIN_CDECLS
+
 typedef struct {
     unsigned id:11;  // Standard CAN identifier.
     unsigned id_ex:18;  // Extended CAN identifier.
@@ -48,3 +50,4 @@ ssize_t can_send(const can_msg_t *msg);
  */
 ssize_t can_recv(can_msg_t *msg, bool block);
 
+__END_CDECLS
