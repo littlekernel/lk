@@ -15,6 +15,7 @@
 #include <kernel/mutex.h>
 #include <lib/bio.h>
 #include <platform.h>
+#include <platform/dma.h>
 #include <platform/n25qxxa.h>
 #include <platform/n25q128a.h>
 #include <platform/n25q512a.h>
@@ -797,8 +798,7 @@ static HAL_StatusTypeDef qspi_tx_dma(QSPI_HandleTypeDef *handle, QSPI_CommandTyp
         DMA_MEMORY_TO_PERIPH
     );
 
-    // Make sure cache is flushed to RAM before invoking the DMA controller.
-    arch_clean_cache_range((addr_t)buf, s_command->NbData);
+    stm32_dma_prepare_tx(buf, s_command->NbData);
 
     cplt_callback = DMA_TxCpltCallback;
 
@@ -813,10 +813,6 @@ static HAL_StatusTypeDef qspi_tx_dma(QSPI_HandleTypeDef *handle, QSPI_CommandTyp
 
 // Send data and wait for interrupt.
 static HAL_StatusTypeDef qspi_rx_dma(QSPI_HandleTypeDef *handle, QSPI_CommandTypeDef *s_command, uint8_t *buf) {
-    // Make sure the front and back of the buffer are cache aligned.
-    DEBUG_ASSERT(IS_ALIGNED((uintptr_t)buf, CACHE_LINE));
-    DEBUG_ASSERT(IS_ALIGNED(((uintptr_t)buf) + s_command->NbData, CACHE_LINE));
-
     MODIFY_REG(handle->Instance->CCR, QUADSPI_CCR_FMODE, QUADSPI_CCR_FMODE_0);
 
     if (dma_disable(dma2_stream7) != NO_ERROR) {
@@ -834,7 +830,7 @@ static HAL_StatusTypeDef qspi_rx_dma(QSPI_HandleTypeDef *handle, QSPI_CommandTyp
 
     cplt_callback = DMA_RxCpltCallback;
 
-    arch_invalidate_cache_range((addr_t)buf, s_command->NbData);
+    stm32_dma_prepare_rx(buf, s_command->NbData);
 
     // And we're off to the races...
     dma2_stream7->CR |= DMA_SxCR_EN;
@@ -843,6 +839,8 @@ static HAL_StatusTypeDef qspi_rx_dma(QSPI_HandleTypeDef *handle, QSPI_CommandTyp
     handle->Instance->CR |= QUADSPI_CR_DMAEN;
 
     event_wait(&rx_event);
+
+    stm32_dma_finish_rx(buf, s_command->NbData);
 
     return HAL_OK;
 }
