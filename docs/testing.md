@@ -83,7 +83,10 @@ scripts/do-qemuarm -6 -A 'lk.autorun=sleep 5; ut all; poweroff'
 - The script runs on the shell app's thread, whose stack size can be overridden with
   `SHELL_STACK_SIZE` (`DEFAULT_STACK_SIZE` by default, ×4 under `UBSAN=1`). Commands like
   `ut all` run close to the default stack size, so keep large buffers in tests on the heap,
-  not the stack. This is tightest on cortex-m, where `ARCH_DEFAULT_STACK_SIZE` is 1KB.
+  not the stack. This is tightest on cortex-m, where `ARCH_DEFAULT_STACK_SIZE` is 1KB. The bio
+  and FAT suites do not fit in that, needing about 2.5KB, so a cortex-m target whose `-test`
+  project includes `project/virtual/fs.mk` has to raise `SHELL_STACK_SIZE`, as
+  `target/stm32f746g-disco` does.
 
 ## Filesystem tests against a real disk image
 

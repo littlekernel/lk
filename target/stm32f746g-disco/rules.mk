@@ -21,6 +21,8 @@ GLOBAL_DEFINES += \
 \
     PKTBUF_POOL_SIZE=16
 
+# The filesystem unit tests need about 2.5KB of stack
+GLOBAL_DEFINES += SHELL_STACK_SIZE=4096
 
 MODULE_SRCS += \
     $(LOCAL_DIR)/init.c \

@@ -9,6 +9,7 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 ## Unsorted
 
 - arm-m: current_time() reads 0 until the periodic timer starts, so a spin() in platform_early_init() never returns
+- stm32746g-eval2, dartuinoP0: `ut all` likely overruns the 1KB shell stack in the fs suites, which need ~2.5KB; not tried on a board
 
 ## In flight (branches with real work)
 
