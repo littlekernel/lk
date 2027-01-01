@@ -38,10 +38,10 @@
 #include <lk/trace.h>
 #include <target.h>
 #include <lk/compiler.h>
+#include <arch/arm/cm.h>
 #include <dev/gpio.h>
 #include <platform/stm32.h>
 #include <platform/sdram.h>
-#include <platform/time.h>
 
 /*
  * sdram initialization sequence, taken from
@@ -104,8 +104,10 @@ static void BSP_SDRAM_Initialization_sequence(uint32_t RefreshCount,
     /* Send the command */
     HAL_SDRAM_SendCommand(&sdramHandle, &Command, SDRAM_TIMEOUT);
 
-    /* Step 2: Insert 100 us minimum delay */
-    spin(1000);
+    /* Step 2: Insert 100 us minimum delay. This runs before the kernel starts the systick,
+     * so spin() would never return. Nominally 1 ms, since the m7 runs the loop faster than
+     * the 4 cycles per iteration it is counted in. */
+    arm_cm_spin_cycles(HAL_RCC_GetSysClockFreq() / 1000);
 
     /* Step 3: Configure a PALL (precharge all) command */
     Command.CommandMode            = FMC_SDRAM_CMD_PALL;

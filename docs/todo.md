@@ -8,7 +8,7 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 
 ## Unsorted
 
-- 
+- arm-m: current_time() reads 0 until the periodic timer starts, so a spin() in platform_early_init() never returns
 
 ## In flight (branches with real work)
 
