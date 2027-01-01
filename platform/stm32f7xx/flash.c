@@ -57,17 +57,17 @@ void stm32_flash_init(void) {
     flash.geometry[0].start = ERASE_RANGE0_START;
     flash.geometry[0].size = ERASE_RANGE0_END - ERASE_RANGE0_START;
     flash.geometry[0].erase_size = _32K;
-    flash.geometry[0].erase_size = log2_uint(_32K);
+    flash.geometry[0].erase_shift = log2_uint(_32K);
 
     flash.geometry[1].start = ERASE_RANGE1_START;
     flash.geometry[1].size = ERASE_RANGE1_END - ERASE_RANGE1_START;
     flash.geometry[1].erase_size = _128K;
-    flash.geometry[1].erase_size = log2_uint(_128K);
+    flash.geometry[1].erase_shift = log2_uint(_128K);
 
     flash.geometry[2].start = ERASE_RANGE2_START;
     flash.geometry[2].size = ERASE_RANGE2_END - ERASE_RANGE2_START;
     flash.geometry[2].erase_size = _256K;
-    flash.geometry[2].erase_size = log2_uint(_256K);
+    flash.geometry[2].erase_shift = log2_uint(_256K);
 
     /* construct the block device */
     bio_initialize_bdev(&flash.bdev, "flash0",
