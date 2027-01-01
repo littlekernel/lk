@@ -1,5 +1,5 @@
-ST STM32Cube HAL for the STM32F7 family, plus the CMSIS device headers under
-`CMSIS/`.
+ST STM32Cube HAL for the STM32F7 family, cut down to the modules LK calls, plus
+the CMSIS device headers under `CMSIS/`.
 
 **This tree is a hard fork and cannot be diffed or merged against a stock ST
 drop.** Read this before attempting to update it.
