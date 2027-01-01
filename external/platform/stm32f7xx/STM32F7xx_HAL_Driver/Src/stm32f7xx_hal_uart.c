@@ -1723,6 +1723,7 @@ HAL_StatusTypeDef UART_CheckIdleState(UART_HandleTypeDef *huart)
             return HAL_TIMEOUT;
         }
     }
+#if defined(USART_ISR_REACK)
     /* Check if the Receiver is enabled */
     if ((huart->Instance->CR1 & USART_CR1_RE) == USART_CR1_RE) {
         /* Wait until REACK flag is set */
@@ -1731,6 +1732,7 @@ HAL_StatusTypeDef UART_CheckIdleState(UART_HandleTypeDef *huart)
             return HAL_TIMEOUT;
         }
     }
+#endif
 
     /* Initialize the UART State */
     huart->State= HAL_UART_STATE_READY;

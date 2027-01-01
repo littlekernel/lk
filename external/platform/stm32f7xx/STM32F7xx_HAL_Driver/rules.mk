@@ -4,6 +4,11 @@ MODULE := $(LOCAL_DIR)
 
 GLOBAL_INCLUDES += $(LOCAL_DIR)/Inc
 
+# makes stm32f7xx.h include the HAL
+GLOBAL_DEFINES += USE_HAL_DRIVER=1
+
+MODULE_DEPS += platform/stm32f7xx/CMSIS
+
 MODULE_SRCS += \
     $(LOCAL_DIR)/lk_hal.c \
 \
@@ -29,8 +34,6 @@ MODULE_SRCS += \
     $(LOCAL_DIR)/Src/stm32f7xx_hal_uart.c \
     $(LOCAL_DIR)/Src/stm32f7xx_ll_fmc.c \
     $(LOCAL_DIR)/Src/stm32f7xx_ll_usb.c
-
-include $(LOCAL_DIR)/CMSIS/rules.mk
 
 MODULE_COMPILEFLAGS += -Wno-error -Wno-shadow
 

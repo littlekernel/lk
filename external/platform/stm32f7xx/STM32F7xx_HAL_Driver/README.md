@@ -1,5 +1,6 @@
-ST STM32Cube HAL for the STM32F7 family, cut down to the modules LK calls, plus
-the CMSIS device headers under `CMSIS/`.
+ST STM32Cube HAL for the STM32F7 family, cut down to the modules LK calls. The
+CMSIS device headers it builds against are a separate, current import in
+`../CMSIS`.
 
 **This tree is a hard fork and cannot be diffed or merged against a stock ST
 drop.** Read this before attempting to update it.
@@ -8,8 +9,7 @@ drop.** Read this before attempting to update it.
 
 STM32Cube_FW_F7 **V1.0.1, 25-June-2015** — the first F7 Cube release. ST has
 long since moved on (1.17.x at the time of writing), so this is roughly a
-decade behind. The CMSIS device headers here cover only `stm32f745xx`,
-`stm32f746xx` and `stm32f756xx`; there is no F76x/F77x support.
+decade behind.
 
 ## Why a re-import is expensive
 
@@ -28,8 +28,8 @@ decade behind. The CMSIS device headers here cover only `stm32f745xx`,
   - `Inc/stm32f7xx_hal_uart.h`: overrun handling (`4895ead73`).
   - `Inc/stm32f7xx_hal_conf.h`: ETH phy configuration stripped (`45a76ea6c`).
   - `Inc/stm32f7xx_hal_nand.h`, `Inc/stm32f7xx_hal_rcc.h`: warning fixes.
-  - `CMSIS/stm32f7xx.h`: `USE_HAL_DRIVER` is left defined, unlike the F0 and
-    F4 imports, so the device header pulls in the whole HAL.
+  - `Src/stm32f7xx_hal_uart.c`: the wait for `USART_ISR_REACK` is compiled only
+    where the device header defines that bit; the F74x and F75x do not have it.
 - Roughly 300 HAL call sites depend on it: `platform/stm32f7xx` (notably
   `qspi.c`, which is written against the *modified* QSPI API) and the three
   targets that use this platform (`stm32f746g-disco`, `stm32746g-eval2`,

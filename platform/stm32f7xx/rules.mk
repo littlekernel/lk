@@ -63,6 +63,7 @@ LINKER_SCRIPT += \
 
 MODULE_DEPS += \
 	platform/stm32 \
+	platform/stm32f7xx/CMSIS \
 	platform/stm32f7xx/STM32F7xx_HAL_Driver \
 	arch/arm/arm-m/systick \
 	dev/gpio \
