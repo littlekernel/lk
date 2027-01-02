@@ -2,7 +2,9 @@ include project/target/stm32f746g-disco.mk
 include project/virtual/test.mk
 include project/virtual/minip.mk
 
-MODULES += app/loader
+MODULES += \
+    app/loader \
+    lib/gfxconsole
 
 include project/virtual/fs.mk
 

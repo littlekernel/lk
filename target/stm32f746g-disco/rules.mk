@@ -21,6 +21,9 @@ GLOBAL_DEFINES += \
 \
     PKTBUF_POOL_SIZE=64
 
+# Scrolling takes 9ms out of the sdram
+GLOBAL_DEFINES += GFXCONSOLE_DEFERRED=1
+
 # The filesystem unit tests need about 2.5KB of stack
 GLOBAL_DEFINES += SHELL_STACK_SIZE=4096
 
