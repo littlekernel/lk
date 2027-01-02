@@ -47,6 +47,8 @@ __BEGIN_CDECLS
 /* registers dealing with the cycle counter */
 #define DWT_CTRL   (0xE0001000)
 #define DWT_CYCCNT (0xE0001004)
+#define DWT_LAR    (0xE0001FB0)
+#define DWT_LAR_KEY 0xC5ACCE55
 #define SCB_DEMCR  (0xE000EDFC)
 
 struct arm_cm_exception_frame {

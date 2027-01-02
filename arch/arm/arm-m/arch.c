@@ -104,6 +104,9 @@ void arch_early_init(void) {
 void arch_init(void) {
 #if ENABLE_CYCLE_COUNTER
     CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+#if ARM_CPU_CORTEX_M7
+    *REG32(DWT_LAR) = DWT_LAR_KEY; // ignores writes until unlocked
+#endif
     DWT->CYCCNT = 0;
     DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk; // enable cycle counter
 #endif
