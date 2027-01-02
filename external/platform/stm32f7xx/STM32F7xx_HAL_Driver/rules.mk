@@ -18,7 +18,6 @@ MODULE_SRCS += \
     $(LOCAL_DIR)/Src/stm32f7xx_hal_flash.c \
     $(LOCAL_DIR)/Src/stm32f7xx_hal_flash_ex.c \
     $(LOCAL_DIR)/Src/stm32f7xx_hal_gpio.c \
-    $(LOCAL_DIR)/Src/stm32f7xx_hal_ltdc.c \
     $(LOCAL_DIR)/Src/stm32f7xx_hal_pwr.c \
     $(LOCAL_DIR)/Src/stm32f7xx_hal_pwr_ex.c \
     $(LOCAL_DIR)/Src/stm32f7xx_hal_rcc.c \

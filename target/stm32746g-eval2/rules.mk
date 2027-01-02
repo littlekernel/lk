@@ -35,6 +35,7 @@ MODULE_SRCS += \
 
 MODULE_DEPS += \
     lib/gfx \
+    platform/stm32f7xx/ltdc
 
 #    lib/gfxconsole
 

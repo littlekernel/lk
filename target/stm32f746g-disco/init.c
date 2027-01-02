@@ -30,7 +30,8 @@
 #include <lib/minip.h>
 #endif
 
-extern uint8_t BSP_LCD_Init(void);
+#include "lcd.h"
+
 extern void target_usb_setup(void);
 
 const sdram_config_t target_sdram_config = {
@@ -52,7 +53,7 @@ void target_early_init(void) {
     stm32_debug_early_init();
 
     /* start the lcd */
-    BSP_LCD_Init();
+    lcd_init();
 }
 
 void target_init(void) {

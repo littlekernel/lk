@@ -32,12 +32,12 @@ MODULE_SRCS += \
 MODULE_DEPS += \
     lib/gfx \
     dev/usb/class/bulktest \
+    platform/stm32f7xx/ltdc \
     platform/stm32f7xx/sdmmc
 
 MODULE_WEAK_DEPS += lib/minip
 
-# lcd.c sets its layer up as ARGB 8888 (it can also hand out RGB 565, if the layer is set
-# up that way)
+# what lcd.c asks for
 GFX_FORMATS += ARGB_8888
 
 include make/module.mk
