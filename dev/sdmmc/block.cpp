@@ -42,6 +42,10 @@ ssize_t card::rw_sectors(const bio_handler *h, uint32_t lba, void *buf, uint32_t
         return 0;
     }
     status_t err = mmc_switch_part(h->part);
+    // an earlier transfer that could not be cleaned up leaves the card unable to take CMD6
+    if (err != NO_ERROR && recover_transfer()) {
+        err = mmc_switch_part(h->part);
+    }
     if (err != NO_ERROR) {
         return err;
     }

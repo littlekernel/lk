@@ -664,6 +664,35 @@ bool test_failed_rescan_remembers_1v8(void) {
     END_TEST;
 }
 
+// Recovery that gets no status leaves the card in the data state. The next access, to another
+// partition, has to get it out of there.
+bool test_mmc_part_switch_after_failed_recovery(void) {
+    BEGIN_TEST;
+    fake_host::config cfg;
+    cfg.card = fake_host::model::mmc;
+    scoped_host s(cfg, "fake_lost");
+    ASSERT_EQ(NO_ERROR, s.err, "");
+    bdev_t *dev = bio_open("fake_lost");
+    bdev_t *boot0 = bio_open("fake_lostboot0");
+    uint8_t *buf = static_cast<uint8_t *>(malloc(2048));
+    EXPECT_TRUE(dev && boot0 && buf, "");
+    if (dev && boot0 && buf) {
+        s.h.break_transfers(1);
+        s.h.drop_command(CMD13_SEND_STATUS, 3);
+        EXPECT_GT(0, bio_read_block(dev, buf, 0, 4), "no status, no retry");
+        EXPECT_EQ(512, bio_read_block(boot0, buf, 0, 1), "");
+        EXPECT_EQ(2048, bio_read_block(dev, buf, 0, 4), "");
+    }
+    free(buf);
+    if (boot0) {
+        bio_close(boot0);
+    }
+    if (dev) {
+        bio_close(dev);
+    }
+    END_TEST;
+}
+
 } // namespace
 
 BEGIN_TEST_CASE(sdmmc_tests)
@@ -692,4 +721,5 @@ RUN_TEST(test_refused_cards)
 RUN_TEST(test_mmc_part_switch_refused)
 RUN_TEST(test_mmc_tuning_fails_steps_down)
 RUN_TEST(test_failed_rescan_remembers_1v8)
+RUN_TEST(test_mmc_part_switch_after_failed_recovery)
 END_TEST_CASE(sdmmc_tests)
