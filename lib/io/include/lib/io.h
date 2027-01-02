@@ -26,6 +26,10 @@ struct __print_callback {
 void register_print_callback(print_callback_t *cb);
 void unregister_print_callback(print_callback_t *cb);
 
+/* Hand a string to just the callbacks, for output that gets to the console in another way. Does
+ * nothing if the system went down in the middle of a print. */
+void print_to_callbacks_panic(const char *str, size_t len);
+
 /* the underlying handle to talk to io devices */
 struct io_handle;
 typedef struct io_handle_hooks {

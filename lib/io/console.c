@@ -76,6 +76,19 @@ void unregister_print_callback(print_callback_t *cb) {
     spin_unlock_irqrestore(&print_spin_lock, state);
 }
 
+void print_to_callbacks_panic(const char *str, size_t len) {
+    arch_interrupt_saved_state_t state = arch_interrupt_save();
+    if (spin_trylock(&print_spin_lock) == 0) {
+        print_callback_t *cb;
+        list_for_every_entry(&print_callbacks, cb, print_callback_t, entry) {
+            if (cb->print)
+                cb->print(cb, str, len);
+        }
+        spin_unlock(&print_spin_lock);
+    }
+    arch_interrupt_restore(state);
+}
+
 static ssize_t __debug_stdio_write(io_handle_t *io, const char *s, size_t len) {
     out_count(s, len);
     return len;

@@ -13,6 +13,7 @@
 #include <printf.h>
 #include <stdio.h>
 #include <assert.h>
+#include <lib/io.h>
 #include <lk/list.h>
 #include <arch/ops.h>
 #include <platform.h>
@@ -69,6 +70,7 @@ static ssize_t __panic_stdio_write(io_handle_t *io, const char *s, size_t len) {
     for (size_t i = 0; i < len; i++) {
         platform_pputc(s[i]);
     }
+    print_to_callbacks_panic(s, len);
     return len;
 }
 
