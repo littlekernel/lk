@@ -19,6 +19,7 @@
 #include <platform/gpio.h>
 #include <platform/eth.h>
 #include <platform/qspi.h>
+#include <platform/sdmmc.h>
 #include <platform/usb.h>
 #include <platform/n25q128a.h>
 #include <target/debugconfig.h>
@@ -58,6 +59,8 @@ void target_init(void) {
     stm32_debug_init();
 
     qspi_flash_init(N25Q128A_FLASH_SIZE);
+
+    stm32_sdmmc_init(GPIO_SD_DETECT);
 
 #if WITH_LIB_MINIP
     uint8_t mac_addr[6];
@@ -205,6 +208,26 @@ void target_qspi_gpio_init(void) {
     /* QSPI D3 GPIO pin configuration  */
     GPIO_InitStruct.Pin       = GPIO_PIN_13;
     GPIO_InitStruct.Alternate = GPIO_AF9_QUADSPI;
+    HAL_GPIO_Init(GPIOD, &GPIO_InitStruct);
+}
+
+/* called by stm32_sdmmc_init() */
+void target_sdmmc_gpio_init(void) {
+    GPIO_InitTypeDef GPIO_InitStruct;
+
+    __HAL_RCC_GPIOC_CLK_ENABLE();
+    __HAL_RCC_GPIOD_CLK_ENABLE();
+
+    /* D0 to D3, and CK */
+    GPIO_InitStruct.Pin = GPIO_PIN_8 | GPIO_PIN_9 | GPIO_PIN_10 | GPIO_PIN_11 | GPIO_PIN_12;
+    GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
+    GPIO_InitStruct.Pull = GPIO_PULLUP;
+    GPIO_InitStruct.Speed = GPIO_SPEED_HIGH;
+    GPIO_InitStruct.Alternate = GPIO_AF12_SDMMC1;
+    HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
+
+    /* CMD */
+    GPIO_InitStruct.Pin = GPIO_PIN_2;
     HAL_GPIO_Init(GPIOD, &GPIO_InitStruct);
 }
 

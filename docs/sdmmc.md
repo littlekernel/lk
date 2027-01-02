@@ -3,8 +3,9 @@
 `dev/sdmmc` is the card side of SD and eMMC support: it identifies whatever is in a slot,
 picks the fastest bus mode the card and the host controller share, and publishes the card
 through `lib/bio`. It knows nothing about any particular controller. A host controller
-driver implements the small interface in `dev/sdmmc/host.h` and registers itself; the
-generic SD Host Controller driver in `dev/sdmmc/sdhci` is the one in the tree.
+driver implements the small interface in `dev/sdmmc/host.h` and registers itself: the
+generic SD Host Controller driver in `dev/sdmmc/sdhci`, and `platform/stm32f7xx/sdmmc` for
+the controller of the stm32f7, which is not an SDHCI one.
 
 ## Layers
 
@@ -88,3 +89,6 @@ by hardware.
 
 On the HiFive Premier P550 both controllers are verified: the microSD at SDR104 and the
 eMMC at HS400 enhanced strobe. `target/hifive-premier-p550/README.md` has the recipe.
+
+On the stm32f746g-disco the microSD slot runs at high speed, 48 MHz and 4 bits, the most its
+controller does.

@@ -31,7 +31,8 @@ MODULE_SRCS += \
 
 MODULE_DEPS += \
     lib/gfx \
-    dev/usb/class/bulktest
+    dev/usb/class/bulktest \
+    platform/stm32f7xx/sdmmc
 
 MODULE_WEAK_DEPS += lib/minip
 
