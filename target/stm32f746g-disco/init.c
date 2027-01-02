@@ -36,7 +36,7 @@ extern void target_usb_setup(void);
 
 const sdram_config_t target_sdram_config = {
     .bus_width = SDRAM_BUS_WIDTH_16,
-    .cas_latency = SDRAM_CAS_LATENCY_2,
+    .cas_latency = SDRAM_CAS_LATENCY_3,
     .col_bits_num = SDRAM_COLUMN_BITS_8
 };
 
@@ -92,7 +92,7 @@ void stm_sdram_GPIO_init(void) {
     /* Common GPIO configuration */
     gpio_init_structure.Mode      = GPIO_MODE_AF_PP;
     gpio_init_structure.Pull      = GPIO_PULLUP;
-    gpio_init_structure.Speed     = GPIO_SPEED_FAST;
+    gpio_init_structure.Speed     = GPIO_SPEED_HIGH;
     gpio_init_structure.Alternate = GPIO_AF12_FMC;
 
     /* GPIOC configuration */

@@ -54,7 +54,7 @@
 #define   SDRAM_OK         ((uint8_t)0x00)
 #define   SDRAM_ERROR      ((uint8_t)0x01)
 
-/* SDRAM refresh counter (100Mhz SD clock) */
+/* SDRAM refresh counter. To get through 4096 rows in 64ms at 108MHz it can be 1667 at most. */
 #define REFRESH_COUNT      ((uint32_t)0x0603)
 
 #define SDRAM_TIMEOUT      ((uint32_t)0xFFFF)
@@ -209,13 +209,14 @@ uint8_t stm32_sdram_init(sdram_config_t *config) {
     /* SDRAM device configuration */
     sdramHandle.Instance = FMC_SDRAM_DEVICE;
 
-    /* Timing configuration for 100Mhz as SDRAM clock frequency (System clock is up to 200Mhz) */
+    /* In clocks of 9.3ns: the SDRAM runs at half of the 216MHz system clock. That is too fast for
+     * a cas latency of 2, which the ISSI part on the stm32f746g-disco needs 10ns for. */
     FMC_SDRAM_TimingTypeDef Timing;
     Timing.LoadToActiveDelay    = 2;
-    Timing.ExitSelfRefreshDelay = 7;
-    Timing.SelfRefreshTime      = 4;
+    Timing.ExitSelfRefreshDelay = 8;
+    Timing.SelfRefreshTime      = 5;
     Timing.RowCycleDelay        = 7;
-    Timing.WriteRecoveryTime    = 2;
+    Timing.WriteRecoveryTime    = 3;
     Timing.RPDelay              = 2;
     Timing.RCDDelay             = 2;
 
@@ -235,6 +236,14 @@ uint8_t stm32_sdram_init(sdram_config_t *config) {
 
     /* Enable chosen DMAx clock */
     __DMAx_CLK_ENABLE();
+
+    /* Pins this fast need the compensation cell, and have to be in the fastest setting: in the one
+     * below it the clock gets to the SDRAM late enough for reads to return wrong bits. */
+    __HAL_RCC_SYSCFG_CLK_ENABLE();
+    SYSCFG->CMPCR |= SYSCFG_CMPCR_CMP_PD;
+    while (!(SYSCFG->CMPCR & SYSCFG_CMPCR_READY)) {
+        ;
+    }
 
     /* SDRAM GPIO initialization */
     stm_sdram_GPIO_init();
