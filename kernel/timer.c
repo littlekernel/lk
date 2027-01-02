@@ -36,6 +36,7 @@
 #include <lk/list.h>
 #include <lk/trace.h>
 #include <platform.h>
+#include <platform/time.h>
 #include <platform/timer.h>
 
 #define LOCAL_TRACE 0
@@ -70,6 +71,21 @@ static struct timer_state timers[SMP_MAX_CPUS];
 
 static enum handler_return timer_tick(void *arg, lk_time_t now);
 
+#if PLATFORM_HAS_DYNAMIC_TIMER
+/* Round a microsecond delay up to milliseconds so the hardware oneshot never
+ * intentionally fires early or disarms/storms with a 0 interval for a future timer. */
+static lk_time_t us_to_ms_ceil(lk_bigtime_t us) {
+    if (us == 0) {
+        return 0;
+    }
+    const lk_bigtime_t ms = (us - 1) / 1000ULL + 1;
+    if (ms > UINT32_MAX) {
+        return UINT32_MAX;
+    }
+    return (lk_time_t)ms;
+}
+#endif
+
 /**
  * @brief  Initialize a timer object
  */
@@ -82,10 +98,10 @@ static void insert_timer_in_queue(uint cpu, timer_t *timer) {
 
     DEBUG_ASSERT(arch_ints_disabled());
 
-    LTRACEF("timer %p, cpu %u, scheduled %u, periodic %u\n", timer, cpu, timer->scheduled_time, timer->periodic_time);
+    LTRACEF("timer %p, cpu %u, scheduled %llu, periodic %llu\n", timer, cpu, timer->scheduled_time, timer->periodic_time);
 
     list_for_every_entry(&timers[cpu].timer_queue, entry, timer_t, node) {
-        if (TIME_GT(entry->scheduled_time, timer->scheduled_time)) {
+        if (entry->scheduled_time > timer->scheduled_time) {
             list_add_before(&entry->node, &timer->node);
             return;
         }
@@ -96,8 +112,6 @@ static void insert_timer_in_queue(uint cpu, timer_t *timer) {
 }
 
 static void timer_set(timer_t *timer, lk_time_t delay, lk_time_t period, timer_callback callback, void *arg) {
-    lk_time_t now;
-
     LTRACEF("timer %p, delay %u, period %u, callback %p, arg %p\n", timer, delay, period, callback, arg);
 
     DEBUG_ASSERT(timer->magic == TIMER_MAGIC);
@@ -118,14 +132,14 @@ static void timer_set(timer_t *timer, lk_time_t delay, lk_time_t period, timer_c
         return;
     }
 
-    now = current_time();
-    timer->scheduled_time = now + delay;
-    timer->periodic_time = period;
+    const lk_bigtime_t now = current_time_hires();
+    timer->scheduled_time = now + (lk_bigtime_t)delay * 1000ULL;
+    timer->periodic_time = (lk_bigtime_t)period * 1000ULL;
     timer->callback = callback;
     timer->arg = arg;
     TIMER_SYNC_STORE(timer->cancel, false);
 
-    LTRACEF("scheduled time %u\n", timer->scheduled_time);
+    LTRACEF("scheduled time %llu\n", timer->scheduled_time);
 
     insert_timer_in_queue(cpu, timer);
 
@@ -228,12 +242,12 @@ bool timer_cancel(timer_t *timer) {
         platform_stop_timer();
     } else if (newhead != oldhead) {
         lk_time_t delay;
-        lk_time_t now = current_time();
+        const lk_bigtime_t now = current_time_hires();
 
-        if (TIME_LT(newhead->scheduled_time, now))
+        if (newhead->scheduled_time <= now)
             delay = 0;
         else
-            delay = newhead->scheduled_time - now;
+            delay = us_to_ms_ceil(newhead->scheduled_time - now);
 
         LTRACEF("setting new timer to %u\n", (uint) delay);
         platform_set_oneshot_timer(timer_tick, NULL, delay);
@@ -284,8 +298,9 @@ static enum handler_return timer_tick(void *arg, lk_time_t now) {
 //  KEVLOG_TIMER_TICK(); // enable only if necessary
 
     uint cpu = arch_curr_cpu_num();
+    const lk_bigtime_t now_us = current_time_hires();
 
-    LTRACEF("cpu %u now %u, sp %p\n", cpu, now, __GET_FRAME());
+    LTRACEF("cpu %u now %u (%llu us), sp %p\n", cpu, now, now_us, __GET_FRAME());
 
     spin_lock(&timer_lock);
 
@@ -294,8 +309,9 @@ static enum handler_return timer_tick(void *arg, lk_time_t now) {
         timer = list_peek_head_type(&timers[cpu].timer_queue, timer_t, node);
         if (likely(timer == 0))
             break;
-        LTRACEF("next item on timer queue %p at %u now %u (%p, arg %p)\n", timer, timer->scheduled_time, now, timer->callback, timer->arg);
-        if (likely(TIME_LT(now, timer->scheduled_time)))
+        LTRACEF("next item on timer queue %p at %llu now %llu (%p, arg %p)\n",
+                timer, timer->scheduled_time, now_us, timer->callback, timer->arg);
+        if (likely(now_us < timer->scheduled_time))
             break;
 
         /* process it */
@@ -315,7 +331,7 @@ static enum handler_return timer_tick(void *arg, lk_time_t now) {
         /* we pulled it off the list, release the list lock to handle it */
         spin_unlock(&timer_lock);
 
-        LTRACEF("dequeued timer %p, scheduled %u periodic %u\n", timer, timer->scheduled_time, timer->periodic_time);
+        LTRACEF("dequeued timer %p, scheduled %llu periodic %llu\n", timer, timer->scheduled_time, timer->periodic_time);
 
         THREAD_STATS_INC(timers);
 
@@ -331,10 +347,10 @@ static enum handler_return timer_tick(void *arg, lk_time_t now) {
          * by the callback put it back in the list
          */
         if (periodic && !list_in_list(&timer->node) && timer->periodic_time > 0) {
-            LTRACEF("periodic timer, period %u\n", timer->periodic_time);
+            LTRACEF("periodic timer, period %llu\n", timer->periodic_time);
             timer->scheduled_time += timer->periodic_time;
-            if (unlikely(TIME_LT(timer->scheduled_time, now))) {
-                timer->scheduled_time = now + timer->periodic_time;
+            if (unlikely(timer->scheduled_time < now_us)) {
+                timer->scheduled_time = now_us + timer->periodic_time;
             }
             insert_timer_in_queue(cpu, timer);
         }
@@ -348,9 +364,9 @@ static enum handler_return timer_tick(void *arg, lk_time_t now) {
     timer = list_peek_head_type(&timers[cpu].timer_queue, timer_t, node);
     if (timer) {
         /* has to be the case or it would have fired already */
-        DEBUG_ASSERT(TIME_GT(timer->scheduled_time, now));
+        DEBUG_ASSERT(timer->scheduled_time > now_us);
 
-        lk_time_t delay = timer->scheduled_time - now;
+        const lk_time_t delay = us_to_ms_ceil(timer->scheduled_time - now_us);
 
         LTRACEF("setting new timer for %u msecs for event %p\n", (uint)delay, timer);
         platform_set_oneshot_timer(timer_tick, NULL, delay);
