@@ -55,9 +55,10 @@ platform_halt_reason platform_get_reboot_reason(void);
  * waiting to debug the device in its halted state.  If not overloaded by the
  * platform, the default behavior of platform halt will be to dprintf the
  * reason, and then halt execution by turning off interrupts and spinning
- * forever.
+ * forever.  Only that default is weak: with the attribute here it would apply to
+ * every implementation, and the link order would pick one.
  */
-__WEAK void platform_halt(platform_halt_action suggested_action,
+void platform_halt(platform_halt_action suggested_action,
                    platform_halt_reason reason) __NO_RETURN;
 
 /* Default implementation of the above routine, which platforms can call with
