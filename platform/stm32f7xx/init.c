@@ -256,7 +256,6 @@ void platform_early_init(void) {
 
     stm32_timer_early_init();
     stm32_gpio_early_init();
-    stm32_flash_early_init();
     stm32_rng_init();
 
     /* clear the reboot reason */

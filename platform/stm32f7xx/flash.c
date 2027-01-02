@@ -45,11 +45,6 @@ static ssize_t stm32_flash_bdev_write_block(struct bdev *, const void *buf, bnum
 static ssize_t stm32_flash_bdev_erase(struct bdev *, off_t offset, size_t len);
 static int stm32_flash_ioctl(struct bdev *, int request, void *argp);
 
-void stm32_flash_early_init(void) {
-    /* Enable FLASH clock  */
-    __HAL_RCC_ETH_CLK_ENABLE();
-}
-
 void stm32_flash_init(void) {
     // XXX detect here
     flash.size = 1024*1024;
