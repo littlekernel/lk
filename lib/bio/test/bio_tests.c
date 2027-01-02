@@ -901,6 +901,113 @@ static bool subdev_offset_no_truncation(void) {
     END_TEST;
 }
 
+// The end of the range must not wrap on a device with close to 2^32 blocks.
+static bool trim_block_range_no_wrap(void) {
+    BEGIN_TEST;
+
+    static bdev_t dev;
+    dev.block_count = 0xffffffff;
+    EXPECT_EQ(1u, bio_trim_block_range(&dev, 0xfffffffe, 8), "");
+    EXPECT_EQ(0u, bio_trim_block_range(&dev, 0xffffffff, 8), "");
+    EXPECT_EQ(8u, bio_trim_block_range(&dev, 0, 8), "");
+    EXPECT_EQ(0u, bio_trim_block_range(&dev, 0, 0), "");
+
+    END_TEST;
+}
+
+// Nor may the end of a byte range, however long.
+static bool trim_range_no_wrap(void) {
+    BEGIN_TEST;
+
+    static bdev_t dev;
+    dev.total_size = 1024 * 1024;
+    EXPECT_EQ((size_t)(1024 * 1024), bio_trim_range(&dev, 0, SIZE_MAX), "");
+    EXPECT_EQ((size_t)1, bio_trim_range(&dev, 1024 * 1024 - 1, SIZE_MAX), "");
+    EXPECT_EQ((size_t)512, bio_trim_range(&dev, 512, 512), "");
+    EXPECT_EQ((size_t)0, bio_trim_range(&dev, 1024 * 1024, 1), "");
+
+    END_TEST;
+}
+
+static bool unregister_twice(void) {
+    BEGIN_TEST;
+
+    uint8_t *mem = calloc(1, 512);
+    ASSERT_NONNULL(mem, "");
+    EXPECT_EQ(0, create_membdev("test_twice", mem, 512), "");
+    bdev_t *dev = bio_open("test_twice");
+    ASSERT_NONNULL(dev, "");
+    bio_unregister_device(dev);
+    bio_unregister_device(dev);
+    uint8_t buf[16];
+    EXPECT_EQ((ssize_t)sizeof(buf), bio_read(dev, buf, 0, sizeof(buf)), "handle still good");
+    bio_close(dev);
+    free(mem);
+
+    END_TEST;
+}
+
+// An 8GB device with only block hooks, so byte accesses go through lib/bio's own
+// deblocking. Each block reads back as its own number, and writes record theirs.
+static bdev_t big_block_dev;
+static bnum_t big_block_last_write;
+
+static ssize_t big_block_read(struct bdev *dev, void *buf, bnum_t block, uint count) {
+    for (uint i = 0; i < count; i++) {
+        memset((uint8_t *)buf + i * BLOCK_SIZE, 0, BLOCK_SIZE);
+        memcpy((uint8_t *)buf + i * BLOCK_SIZE, &(bnum_t){block + i}, sizeof(bnum_t));
+    }
+    return (ssize_t)(count * BLOCK_SIZE);
+}
+
+static ssize_t big_block_write(struct bdev *dev, const void *buf, bnum_t block, uint count) {
+    big_block_last_write = block;
+    return (ssize_t)(count * BLOCK_SIZE);
+}
+
+// The byte offset has to be turned into a block number at off_t width, or an access
+// beyond 4GB lands in the first 4GB of the device.
+static bool deblock_offset_no_truncation(void) {
+    BEGIN_TEST;
+
+    bio_initialize_bdev(&big_block_dev, "big_block", BLOCK_SIZE, 16 * 1024 * 1024,
+                        0, NULL, BIO_FLAGS_NONE);
+    big_block_dev.read_block = &big_block_read;
+    big_block_dev.write_block = &big_block_write;
+    bio_register_device(&big_block_dev);
+
+    bdev_t *dev = bio_open("big_block");
+    ASSERT_NONNULL(dev, "failed to open device");
+
+    const bnum_t block = 9 * 1024 * 1024 + 3; // just past 4.5GB
+    const off_t offset = (off_t)block * BLOCK_SIZE;
+    uint8_t *buf = memalign(CACHE_LINE, 2 * BLOCK_SIZE);
+    ASSERT_NONNULL(buf, "");
+    bnum_t got;
+
+    // whole blocks
+    EXPECT_EQ((ssize_t)(2 * BLOCK_SIZE), bio_read(dev, buf, offset, 2 * BLOCK_SIZE), "");
+    memcpy(&got, buf, sizeof(got));
+    EXPECT_EQ(block, got, "read from the wrong block");
+    memcpy(&got, buf + BLOCK_SIZE, sizeof(got));
+    EXPECT_EQ(block + 1, got, "read from the wrong block");
+    EXPECT_EQ((ssize_t)BLOCK_SIZE, bio_write(dev, buf, offset, BLOCK_SIZE), "");
+    EXPECT_EQ(block, big_block_last_write, "wrote the wrong block");
+
+    // part of a block
+    big_block_last_write = 0;
+    EXPECT_EQ((ssize_t)sizeof(got), bio_read(dev, &got, offset, sizeof(got)), "");
+    EXPECT_EQ(block, got, "partial read from the wrong block");
+    EXPECT_EQ(16, bio_write(dev, buf, offset + 8, 16), "");
+    EXPECT_EQ(block, big_block_last_write, "partial write to the wrong block");
+
+    free(buf);
+    bio_close(dev);
+    bio_unregister_device(&big_block_dev);
+
+    END_TEST;
+}
+
 #define NOR_ERASE_SIZE ((size_t)4096)
 
 static bool nor_memdev_geometry(void) {
@@ -1128,6 +1235,10 @@ RUN_TEST(subdev_block_ops)
 RUN_TEST(subdev_async)
 RUN_TEST(subdev_nested)
 RUN_TEST(subdev_offset_no_truncation)
+RUN_TEST(deblock_offset_no_truncation)
+RUN_TEST(trim_block_range_no_wrap)
+RUN_TEST(trim_range_no_wrap)
+RUN_TEST(unregister_twice)
 RUN_TEST(memdev_direct_ops_clamp)
 RUN_TEST(memdev_create_rejects_null_args)
 RUN_TEST(memdev_ioctl_memory_map)

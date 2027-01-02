@@ -106,7 +106,8 @@ typedef struct bdev {
     int (*ioctl)(struct bdev *, int request, void *argp);
 
     // Close hook for drivers (optional). The BIO layer handles refcounts and
-    // will call this when the last handle is closed.
+    // will call this when the last handle is closed. Nothing touches the bdev
+    // afterwards, so the hook may free it.
     void (*close)(struct bdev *);
 } bdev_t;
 
@@ -156,7 +157,8 @@ ssize_t bio_erase(bdev_t *dev, off_t offset, size_t len);
 int bio_ioctl(bdev_t *dev, int request, void *argp);
 
 // Register/unregister a device with the BIO layer. Typically called by drivers
-// after initializing bdev_t and before exposing it to users.
+// after initializing bdev_t and before exposing it to users. Unregistering a device that is
+// not registered does nothing: 'bio remove' may have got to it before its driver.
 void bio_register_device(bdev_t *dev);
 void bio_unregister_device(bdev_t *dev);
 

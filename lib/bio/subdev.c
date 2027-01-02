@@ -89,7 +89,7 @@ static void subdev_close(struct bdev *_dev) {
     subdev_t *subdev = (subdev_t *)_dev;
 
     bio_close(subdev->parent);
-    subdev->parent = NULL;
+    free(subdev);
 }
 
 #define BAIL(__err)   \

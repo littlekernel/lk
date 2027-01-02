@@ -253,7 +253,7 @@ usage:
 
         off_t offset = 0;
         if (argc > 3) {
-            offset = argv[3].u;
+            offset = argv[3].ull;
         }
 
         rc = partition_publish(argv[2].str, offset);
@@ -265,7 +265,7 @@ usage:
 
         off_t offset = 0;
         if (argc > 3) {
-            offset = argv[3].u;
+            offset = argv[3].ull;
         }
 
         rc = partition_dump(argv[2].str, offset);
@@ -276,7 +276,7 @@ usage:
             goto notenoughargs;
         }
 
-        unsigned long offset = argv[3].u;
+        off_t offset = argv[3].ull;
         size_t len = argv[4].u;
 
         bdev_t *dev = bio_open(argv[2].str);
@@ -294,12 +294,12 @@ usage:
 
         do {
             ulong crc = 0;
-            unsigned long pos = offset;
-            while (pos < offset + len) {
+            off_t pos = offset;
+            while (pos < offset + (off_t)len) {
                 ssize_t err = bio_read(dev, buf, pos, MIN(len - (pos - offset), dev->block_size));
 
                 if (err <= 0) {
-                    printf("error reading at offset 0x%lx\n", offset + pos);
+                    printf("error reading at offset 0x%llx\n", pos);
                     break;
                 }
 

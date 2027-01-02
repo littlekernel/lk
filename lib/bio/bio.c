@@ -37,7 +37,7 @@ static ssize_t bio_default_read(struct bdev *dev, void *_buf, off_t offset, size
     STACKBUF_DMA_ALIGN(temp, dev->block_size); // temporary buffer for partial block transfers
 
     /* find the starting block */
-    block = divpow2(offset, dev->block_shift);
+    block = (bnum_t)(offset >> dev->block_shift);
 
     LTRACEF("buf %p, offset %lld, block %u, len %zd\n", buf, offset, block, len);
     /* handle partial first block */
@@ -88,7 +88,7 @@ static ssize_t bio_default_read(struct bdev *dev, void *_buf, off_t offset, size
             block++;
         }
     } else {
-        uint32_t num_blocks = divpow2(len, dev->block_shift);
+        uint32_t num_blocks = (uint32_t)(len >> dev->block_shift);
         err = bio_read_block(dev, buf, block, num_blocks);
         if (err < 0) {
             goto err;
@@ -133,7 +133,7 @@ static ssize_t bio_default_write(struct bdev *dev, const void *_buf, off_t offse
     STACKBUF_DMA_ALIGN(temp, dev->block_size); // temporary buffer for partial block transfers
 
     /* find the starting block */
-    block = divpow2(offset, dev->block_shift);
+    block = (bnum_t)(offset >> dev->block_shift);
 
     LTRACEF("buf %p, offset %lld, block %u, len %zd\n", buf, offset, block, len);
     /* handle partial first block */
@@ -194,7 +194,7 @@ static ssize_t bio_default_write(struct bdev *dev, const void *_buf, off_t offse
             block++;
         }
     } else {
-        uint32_t block_count = divpow2(len, dev->block_shift);
+        uint32_t block_count = (uint32_t)(len >> dev->block_shift);
         err = bio_write_block(dev, buf, block, block_count);
         if (err < 0) {
             goto err;
@@ -301,12 +301,13 @@ static void bdev_dec_ref(bdev_t *dev) {
 
         LTRACEF("last ref, removing (%s)\n", dev->name);
 
-        // call the close hook if it exists
+        // the close hook, if there is one, may free the device
+        char *name = dev->name;
         if (dev->close) {
             dev->close(dev);
         }
 
-        free(dev->name);
+        free(name);
     }
 }
 
@@ -321,7 +322,8 @@ size_t bio_trim_range(const bdev_t *dev, off_t offset, size_t len) {
     if (len == 0) {
         return 0;
     }
-    if ((off_t)(offset + len) > dev->total_size) {
+    // offset + len can wrap
+    if (len > (uint64_t)(dev->total_size - offset)) {
         len = dev->total_size - offset;
     }
 
@@ -329,13 +331,11 @@ size_t bio_trim_range(const bdev_t *dev, off_t offset, size_t len) {
 }
 
 uint bio_trim_block_range(const bdev_t *dev, bnum_t block, uint count) {
-    if (block > dev->block_count) {
+    if (block >= dev->block_count) {
         return 0;
     }
-    if (count == 0) {
-        return 0;
-    }
-    if (block + count > dev->block_count) {
+    // block + count can wrap on a device close to the largest size
+    if (count > dev->block_count - block) {
         count = dev->block_count - block;
     }
 
@@ -597,14 +597,18 @@ void bio_register_device(bdev_t *dev) {
 void bio_unregister_device(bdev_t *dev) {
     DEBUG_ASSERT(dev);
 
-    LTRACEF(" '%s'\n", dev->name);
-
-    // remove it from the list
+    // remove it from the list, unless somebody else already has
     mutex_acquire(&bdevs.lock);
-    list_delete(&dev->node);
+    const bool listed = list_in_list(&dev->node);
+    if (listed) {
+        LTRACEF(" '%s'\n", dev->name);
+        list_delete(&dev->node);
+    }
     mutex_release(&bdevs.lock);
 
-    bdev_dec_ref(dev); // remove the ref the list used to have
+    if (listed) {
+        bdev_dec_ref(dev); // remove the ref the list used to have
+    }
 }
 
 void bio_iter_devices(bool (*callback)(void *, bdev_t *), void *cookie) {
