@@ -319,7 +319,7 @@ status_t card::mmc_probe(bool allow_fast) {
             return err;
         }
         const uint32_t sec_count = ext_csd_u32(ext_csd_, EXT_CSD_SEC_COUNT);
-        if (capacity_bytes_ == 0 || (sec_count && high_capacity_)) {
+        if (high_capacity_) {
             capacity_bytes_ = (uint64_t)sec_count * 512;
         }
         if (ext_csd_[EXT_CSD_DATA_SECTOR_SIZE] != 0) {

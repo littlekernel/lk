@@ -126,6 +126,11 @@ void fake_host::build_registers() {
             ext_csd_[EXT_CSD_SEC_COUNT + 1] = (sec_count >> 8) & 0xff;
             ext_csd_[EXT_CSD_SEC_COUNT + 2] = (sec_count >> 16) & 0xff;
             ext_csd_[EXT_CSD_SEC_COUNT + 3] = (sec_count >> 24) & 0xff;
+            if (cfg_.mmc_2gb) {
+                stuff_bits(csd_, 47, 3, 7);           // C_SIZE_MULT
+                stuff_bits(csd_, 80, 4, 10);          // READ_BL_LEN
+                memset(&ext_csd_[EXT_CSD_SEC_COUNT], 0, 4);
+            }
             ext_csd_[EXT_CSD_DATA_SECTOR_SIZE] = cfg_.mmc_native_4k ? 1 : 0;
             ext_csd_[EXT_CSD_REV] = 8;                        // 5.1
             ext_csd_[EXT_CSD_CSD_STRUCTURE] = 2;
@@ -236,7 +241,7 @@ status_t fake_host::xfer_blocks(sdmmc::request &req, uint32_t addr) {
     if (!d || d->block_size != 512) {
         return ERR_INVALID_ARGS;
     }
-    const bool block_addressing = (cfg_.card == model::sd_v2 || cfg_.card == model::mmc);
+    const bool block_addressing = (cfg_.card == model::sd_v2 || (cfg_.card == model::mmc && !cfg_.mmc_2gb));
     uint64_t offset = block_addressing ? (uint64_t)addr * 512 : addr;
     const size_t len = (size_t)d->block_size * d->blocks;
     uint8_t *buf = static_cast<uint8_t *>(d->buf);
@@ -449,7 +454,10 @@ status_t fake_host::handle_mmc(sdmmc::request &req) {
             op_cond_polls_ = 0;
             return NO_ERROR;
         case CMD1_SEND_OP_COND: {
-            uint32_t ocr = OCR_VDD_27_36 | OCR_VDD_165_195 | OCR_MMC_SECTOR;
+            uint32_t ocr = OCR_VDD_27_36 | OCR_VDD_165_195;
+            if (!cfg_.mmc_2gb) {
+                ocr |= OCR_MMC_SECTOR;
+            }
             if (c.arg != 0 && ++op_cond_polls_ > cfg_.op_cond_polls) {
                 ocr |= OCR_BUSY;
                 state_ = R1_STATE_READY;

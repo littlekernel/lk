@@ -330,13 +330,10 @@ status_t card::parse_csd() {
     } else {
         mmc_spec_vers_ = unstuff_bits(r, 122, 4);
         const uint32_t c_size = unstuff_bits(r, 62, 12);
-        if (c_size == 0xfff) {
-            capacity_bytes_ = 0;  // from EXT_CSD SEC_COUNT
-        } else {
-            const uint32_t read_bl_len = unstuff_bits(r, 80, 4);
-            const uint32_t c_size_mult = unstuff_bits(r, 47, 3);
-            capacity_bytes_ = (uint64_t)(c_size + 1) << (c_size_mult + 2) << read_bl_len;
-        }
+        // for a sector addressed card SEC_COUNT in the EXT_CSD replaces this
+        const uint32_t read_bl_len = unstuff_bits(r, 80, 4);
+        const uint32_t c_size_mult = unstuff_bits(r, 47, 3);
+        capacity_bytes_ = (uint64_t)(c_size + 1) << (c_size_mult + 2) << read_bl_len;
     }
     LTRACEF("%s: csd structure %u tran_speed %u Hz capacity %llu\n", name(), structure,
             tran_speed_hz_, capacity_bytes_);

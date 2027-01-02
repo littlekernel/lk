@@ -693,6 +693,21 @@ bool test_mmc_part_switch_after_failed_recovery(void) {
     END_TEST;
 }
 
+// A byte addressed MMC card of exactly 2 GB: the largest the CSD can describe.
+bool test_mmc_2gb(void) {
+    BEGIN_TEST;
+    fake_host::config cfg;
+    cfg.card = fake_host::model::mmc;
+    cfg.mmc_2gb = true;
+    scoped_host s(cfg, "fake_2gb");
+    ASSERT_EQ(NO_ERROR, s.err, "");
+    bdev_t *dev = bio_open("fake_2gb");
+    ASSERT_NONNULL(dev, "");
+    EXPECT_EQ(2ll * 1024 * 1024 * 1024, dev->total_size, "");
+    bio_close(dev);
+    END_TEST;
+}
+
 } // namespace
 
 BEGIN_TEST_CASE(sdmmc_tests)
@@ -722,4 +737,5 @@ RUN_TEST(test_mmc_part_switch_refused)
 RUN_TEST(test_mmc_tuning_fails_steps_down)
 RUN_TEST(test_failed_rescan_remembers_1v8)
 RUN_TEST(test_mmc_part_switch_after_failed_recovery)
+RUN_TEST(test_mmc_2gb)
 END_TEST_CASE(sdmmc_tests)

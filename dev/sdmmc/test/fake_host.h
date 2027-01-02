@@ -54,6 +54,7 @@ class fake_host final : public sdmmc::host {
         bool slow_ready = false;           // one CMD13 in tran without READY_FOR_DATA after a write
                                            // or CMD6
         bool sdsc_huge_csd = false;        // sd_v1: a CSD that claims 64 GiB
+        bool mmc_2gb = false;              // byte addressed, exactly 2 GB, no SEC_COUNT
         bool mmc_native_4k = false;        // DATA_SECTOR_SIZE = 4 KiB
         int op_cond_polls = 2;             // ACMD41/CMD1 answers busy this many times
     };
