@@ -248,8 +248,7 @@ status_t cdcserial_write_async(cdcserial_channel_t *chan, usbc_transfer_t *trans
     transfer->bufpos   = 0;
     transfer->extra    = chan;
 
-    usbc_queue_tx(chan->data_ep_addr, transfer);
-    return NO_ERROR;
+    return usbc_queue_tx(chan->data_ep_addr, transfer);
 }
 
 status_t cdcserial_write(cdcserial_channel_t *chan, size_t len, uint8_t *buf) {
@@ -283,8 +282,7 @@ ssize_t cdcserial_read_async(cdcserial_channel_t *chan, usbc_transfer_t *transfe
     transfer->bufpos   = 0;
     transfer->extra    = chan;
 
-    usbc_queue_rx(chan->data_ep_addr, transfer);
-    return NO_ERROR;
+    return usbc_queue_rx(chan->data_ep_addr, transfer);
 }
 
 ssize_t cdcserial_read(cdcserial_channel_t *chan, size_t len, uint8_t *buf) {
