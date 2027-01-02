@@ -19,6 +19,7 @@ Also: [github issues](https://github.com/littlekernel/lk/issues), [pull requests
 - Console output serialization, per-thread line buffers [branch: console-output-serialization] [#485]
     - compiles, never booted, 332 behind, conflicts in kernel/thread.c and top/debug.c
     - its console_ring_wake() poll loop waits on the preempt_disable work
+    - its output ring does for all of the console what GFXCONSOLE_DEFERRED does for lib/gfxconsole, which can go then
 - nRF54L15 + nrfx 3.14 roll [branch: nrfx-3.14-roll]
 
 ## Planned (plan written, no code)

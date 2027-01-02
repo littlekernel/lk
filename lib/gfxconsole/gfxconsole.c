@@ -12,6 +12,9 @@
  *
  * This file contains functions to provide stdout to the graphics console.
  *
+ * With GFXCONSOLE_DEFERRED=1 in GLOBAL_DEFINES the drawing is done by a thread, instead of by
+ * whoever prints, with interrupts disabled. For slow framebuffers.
+ *
  * @ingroup graphics
  */
 
@@ -23,6 +26,15 @@
 #include <lib/io.h>
 #include <lk/debug.h>
 #include <lk/init.h>
+#include <stdlib.h>
+
+#if GFXCONSOLE_DEFERRED
+#include <kernel/event.h>
+#include <kernel/spinlock.h>
+#include <kernel/thread.h>
+#include <kernel/timer.h>
+#include <lk/console_cmd.h>
+#endif
 
 /** @addtogroup graphics
  * @{
@@ -68,7 +80,24 @@ static void gfxconsole_draw_char(char c) {
     gfxconsole.x++;
 }
 
-static void gfxconsole_putc(char c) {
+// Scroll up by a number of text rows, at least one. Most of the cost is moving the rest of the
+// screen, no matter how far.
+static void gfxconsole_scroll(uint lines) {
+    gfx_surface *surface = gfxconsole.surface;
+    const uint text_height = gfxconsole.rows * FONT_Y;
+
+    lines = MIN(lines, gfxconsole.rows);
+    const uint height = lines * FONT_Y;
+    if (height < text_height) {
+        gfx_copyrect(surface, 0, height, surface->width, text_height - height, 0, 0);
+    }
+    gfx_fillrect(surface, 0, text_height - height, surface->width, height, gfxconsole.back_color);
+    gfxconsole.y -= lines;
+    gfxconsole_mark_dirty(0, surface->height - 1);
+}
+
+// lines is how many more are known to follow
+static void gfxconsole_putc(char c, uint lines) {
     static enum { NORMAL,
                   ESCAPE } state = NORMAL;
     static uint32_t p_num = 0;
@@ -118,25 +147,134 @@ static void gfxconsole_putc(char c) {
         gfxconsole.y++;
     }
     if (gfxconsole.y >= gfxconsole.rows) {
-        // scroll up
-        gfx_copyrect(gfxconsole.surface, 0, FONT_Y, gfxconsole.surface->width, gfxconsole.surface->height - FONT_Y - gfxconsole.extray, 0, 0);
-        gfxconsole.y--;
-        gfx_fillrect(gfxconsole.surface, 0, gfxconsole.surface->height - FONT_Y - gfxconsole.extray, gfxconsole.surface->width, FONT_Y, gfxconsole.back_color);
-        gfxconsole_mark_dirty(0, gfxconsole.surface->height - 1);
+        gfxconsole_scroll(1 + lines);
     }
 }
 
-void gfxconsole_print_callback(print_callback_t *cb, const char *str, size_t len) {
+// Draw a string, with one flush at the end of it.
+static void gfxconsole_draw(const char *str, size_t len) {
+    uint lines = 0;
     for (size_t i = 0; i < len; i++) {
-        gfxconsole_putc(str[i]);
+        if (str[i] == '\n') lines++;
     }
 
-    // one flush for the whole string, before returning, so a panic's output still shows
+    for (size_t i = 0; i < len; i++) {
+        if (str[i] == '\n') lines--;
+        gfxconsole_putc(str[i], lines);
+    }
+
     if (gfxconsole.dirty) {
         gfx_flush_rows(gfxconsole.surface, gfxconsole.dirty_start, gfxconsole.dirty_end);
         gfxconsole.dirty = false;
     }
 }
+
+#if GFXCONSOLE_DEFERRED
+
+// Printing runs with interrupts disabled, which is no place to move a whole screen around in slow
+// memory. So it only leaves the text here for a thread to draw. If that does not keep up, the
+// oldest text is lost.
+//
+// Whoever prints may hold the thread lock, like the threads command does, and cannot signal an
+// event then. Setting a timer that does is fine, and lets some more text come in.
+
+#define PENDING_SIZE 2048
+#define DRAW_DELAY_MS 10
+
+static struct {
+    char buf[PENDING_SIZE];
+    size_t head, count; // the next one out, and how many there are
+    spin_lock_t lock;
+    event_t event;
+    timer_t timer;
+    bool timer_armed; // under the lock
+} pending = {
+    .lock = SPIN_LOCK_INITIAL_VALUE,
+    .timer = TIMER_INITIAL_VALUE(pending.timer),
+    .event = EVENT_INITIAL_VALUE(pending.event, false, EVENT_FLAG_AUTOUNSIGNAL),
+};
+
+static size_t pending_get(char *buf, size_t len) {
+    arch_interrupt_saved_state_t state = spin_lock_irqsave(&pending.lock);
+    len = MIN(len, pending.count);
+    for (size_t i = 0; i < len; i++) {
+        buf[i] = pending.buf[pending.head];
+        pending.head = (pending.head + 1) % PENDING_SIZE;
+    }
+    pending.count -= len;
+    spin_unlock_irqrestore(&pending.lock, state);
+    return len;
+}
+
+// Returns whether the timer is the caller's to set.
+static bool pending_put(const char *str, size_t len) {
+    arch_interrupt_saved_state_t state = spin_lock_irqsave(&pending.lock);
+    for (size_t i = 0; i < len; i++) {
+        pending.buf[(pending.head + pending.count) % PENDING_SIZE] = str[i];
+        if (pending.count < PENDING_SIZE) {
+            pending.count++;
+        } else {
+            pending.head = (pending.head + 1) % PENDING_SIZE;
+        }
+    }
+    const bool arm = !pending.timer_armed;
+    pending.timer_armed = true;
+    spin_unlock_irqrestore(&pending.lock, state);
+    return arm;
+}
+
+static enum handler_return draw_timer(timer_t *t, lk_time_t now, void *arg) {
+    spin_lock(&pending.lock);
+    pending.timer_armed = false;
+    spin_unlock(&pending.lock);
+    event_signal(&pending.event, false);
+    return INT_RESCHEDULE;
+}
+
+static void draw_pending(void) {
+    char buf[128];
+    size_t len;
+    while ((len = pending_get(buf, sizeof(buf))) > 0) {
+        gfxconsole_draw(buf, len);
+    }
+}
+
+static int gfxconsole_thread(void *arg) {
+    for (;;) {
+        event_wait(&pending.event);
+        draw_pending();
+    }
+    return 0;
+}
+
+static void gfxconsole_print_callback(print_callback_t *cb, const char *str, size_t len) {
+    const bool arm = pending_put(str, len);
+    // There are no threads after a panic. The first print of the panic shell also gets out what was
+    // printed on the way there.
+    if (console_in_panic_shell()) {
+        draw_pending();
+        return;
+    }
+    if (arm) timer_set_oneshot(&pending.timer, DRAW_DELAY_MS, &draw_timer, NULL);
+}
+
+static bool gfxconsole_start_thread(void) {
+    thread_t *t = thread_create("gfxconsole", &gfxconsole_thread, NULL, DEFAULT_PRIORITY,
+                                DEFAULT_STACK_SIZE);
+    if (!t) return false;
+    thread_detach_and_resume(t);
+    return true;
+}
+
+#else
+
+static void gfxconsole_print_callback(print_callback_t *cb, const char *str, size_t len) {
+    gfxconsole_draw(str, len);
+}
+
+static bool gfxconsole_start_thread(void) { return true; }
+
+#endif
 
 static print_callback_t cb = {
     .entry = {0},
@@ -171,7 +309,9 @@ void gfxconsole_start(gfx_surface *surface) {
     gfxconsole.back_color = 0;
 
     // register for debug callbacks
-    register_print_callback(&cb);
+    if (gfxconsole_start_thread()) {
+        register_print_callback(&cb);
+    }
 }
 
 /**
